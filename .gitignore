@@ -52,3 +52,10 @@ tsconfig.tsbuildinfo
 
 # ts cache
 tsconfig.tsbuildinfo
+
+# local env files
+.env.local
+.env*.local
+
+# ts cache
+tsconfig.tsbuildinfo
