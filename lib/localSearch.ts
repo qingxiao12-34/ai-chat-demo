@@ -57,7 +57,7 @@ export function splitTextIntoChunks(
   while (start < clean.length) {
     const end = Math.min(start + chunkSize, clean.length);
     const piece = clean.slice(start, end).trim();
-    if (piece.length > 10) chunks.push(piece);
+    if (piece.length >= 10) chunks.push(piece);
     if (end === clean.length) break;
     start = end - overlap; // 往后退 overlap 个字符，保证上下文连贯
   }

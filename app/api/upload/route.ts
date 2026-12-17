@@ -2,16 +2,18 @@
 // 改动之后
 import { splitTextIntoChunks } from "@/lib/localSearch";
 import { extractText, getDocumentProxy } from 'unpdf';
+import { replaceKb } from "@/lib/store";
+import { id } from "zod/locales";
 
 // 👈 强制使用 Node.js 环境，防止 unpdf 在某些情况下报错
 // export const runtime = 'nodejs';
 
-const globalForStore = globalThis as unknown as {
-  vectorStore?: { text: string }[];
-  kbName?: string;
-  chunkCount?: number;
-};
-if (!globalForStore.vectorStore) globalForStore.vectorStore = [];
+// const globalForStore = globalThis as unknown as {
+//   vectorStore?: { text: string }[];
+//   kbName?: string;
+//   chunkCount?: number;
+// };
+// if (!globalForStore.vectorStore) globalForStore.vectorStore = [];
 
 export async function POST(req: Request) {
   try {
@@ -42,11 +44,17 @@ export async function POST(req: Request) {
       return Response.json({ error: "文件内容太短或格式不支持" }, { status: 400 });
     }
 
-    globalForStore.vectorStore = chunks.map(chunk => ({ text: chunk }));
-    globalForStore.chunkCount = chunks.length;
-    globalForStore.kbName = file.name;
-
-    console.log(`✅ 文件解析成功，已入库 ${chunks.length} 个片段`);
+    // globalForStore.vectorStore = chunks.map(chunk => ({ text: chunk }));
+    // globalForStore.chunkCount = chunks.length;
+    // globalForStore.kbName = file.name;
+    const kbChunks = chunks.map((chunk, index)=>({
+      id: `${file.name} - ${index}`,
+      text: chunk,
+      source: file.name,
+      index
+    }))
+    replaceKb(kbChunks,file.name)
+   console.log(`✅ 文件解析成功：${file.name}，已入库 ${kbChunks.length} 个片段`);
     return Response.json({ success: true, chunksCount: chunks.length });
   } catch (error: any) {
     console.error("Upload Error:", error);

@@ -64,14 +64,15 @@ export default function Chat() {
                 {isUser && <div className="whitespace-pre-wrap">{getMessageText(m)}</div>}
 
                 {/* AI 消息使用 Markdown 和代码高亮 */}
+                             {/* AI 消息使用 Markdown、代码高亮和工具调用状态 */}
                 {!isUser && m.parts?.map((part: any, index) => {
+                  // 1. 普通文本 / Markdown
                   if (part.type === 'text') {
                     return (
                       <div key={index} className="prose prose-sm md:prose-base prose-blue max-w-none break-words">
                         <Markdown
                           remarkPlugins={[remarkGfm]}
                           components={{
-                            // 自定义代码块渲染，使用 SyntaxHighlighter
                             code(props) {
                               const { children, className, node, ref, ...rest } = props
                               const match = /language-(\w+)/.exec(className || '')
@@ -100,6 +101,94 @@ export default function Chat() {
                       </div>
                     );
                   }
+
+                  // 2. 工具调用 part 识别
+                  const isDynamicTool = part.type === 'dynamic-tool';
+                  const isStaticTool = typeof part.type === 'string' && part.type.startsWith('tool-');
+                  const isLegacyTool = part.type === 'tool-invocation';
+
+                  if (isDynamicTool || isStaticTool || isLegacyTool) {
+                    const toolName =
+                      part.toolName ||
+                      part.toolInvocation?.toolName ||
+                      (isStaticTool ? part.type.replace(/^tool-/, '') : '未知工具');
+
+                    const state =
+                      part.state ||
+                      part.toolInvocation?.state ||
+                      'input-available';
+
+                    const input = part.input || part.toolInvocation?.args;
+                    const output = part.output ?? part.toolInvocation?.result;
+                    const errorText = part.errorText;
+
+                    const isRunning =
+                      state === 'input-streaming' || state === 'input-available';
+                    const isError =
+                      state === 'output-error' || Boolean(errorText);
+
+                    const label = isRunning
+                      ? `正在调用工具：${toolName}`
+                      : isError
+                        ? `工具调用失败：${toolName}`
+                        : `已调用工具：${toolName}`;
+
+                    return (
+                      <div
+                        key={index}
+                        className={`my-2 text-xs rounded-lg border px-3 py-2 ${
+                          isError
+                            ? 'bg-red-50 border-red-200 text-red-600'
+                            : isRunning
+                              ? 'bg-blue-50 border-blue-200 text-blue-600'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <div className="font-medium">{label}</div>
+
+                        {input && Object.keys(input).length > 0 && (
+                          <div className="mt-1 opacity-80 break-all">
+                            参数：{JSON.stringify(input)}
+                          </div>
+                        )}
+
+                        {isError && errorText && (
+                          <div className="mt-1 opacity-80 break-all">
+                            {String(errorText)}
+                          </div>
+                        )}
+
+                        {/* 👇 这里就是截图里的代码：searchKnowledgeBase 的证据摘要 */}
+                        {!isRunning && !isError && output && toolName === 'searchKnowledgeBase' && (
+                          <div className="mt-1 space-y-1">
+                            {(Array.isArray(output?.chunks) ? output.chunks : [])
+                              .slice(0, 2)
+                              .map((c: any, i: number) => (
+                                <div key={i} className="rounded bg-white/70 border border-slate-200 p-2">
+                                  <div className="text-[11px] text-slate-500">
+                                    来源：{c.source ?? '未知'} · 片段 #{typeof c.index === 'number' ? c.index + 1 : '?'} · 得分 {c.score ?? '-'}
+                                  </div>
+                                  <div className="text-[11px] text-slate-700 line-clamp-2 break-all">
+                                    {String(c.text ?? '').slice(0, 160)}
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+
+                        {/* 其他工具的结果折叠展示 */}
+                        {!isRunning && !isError && output && toolName !== 'searchKnowledgeBase' && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer opacity-80">查看工具结果摘要</summary>
+                            <pre className="mt-1 whitespace-pre-wrap break-all text-[11px]">
+                              {JSON.stringify(output, null, 2).slice(0, 500)}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  }
+
                   return null;
                 })}
                 {

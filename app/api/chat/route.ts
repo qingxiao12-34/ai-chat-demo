@@ -2,17 +2,18 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { streamText, tool, stepCountIs } from 'ai';
 import { z } from 'zod';
 import { localSimilarity } from '../../../lib/localSearch';
+import { getKbState } from '@/lib/store';
 
 const deepseek = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-const globalForStore = globalThis as unknown as {
-  chunkCount: number;
-  kbName: string;
-  vectorStore?: { text: string }[];
-};
+// const globalForStore = globalThis as unknown as {
+//   chunkCount: number;
+//   kbName: string;
+//   vectorStore?: { text: string }[];
+// };
 
 export const maxDuration = 30;
 const getCurrentTime = tool({
@@ -48,7 +49,8 @@ const searchKnowledgeBase = tool({
     query: z.string().describe('用于检索文档的关键词或用户原始问题')
   }),
   execute: async ({ query }) => {
-    const store = globalForStore.vectorStore;
+    // const store = globalForStore.vectorStore;
+    const {chunks} = getKbState();
     if (!query || !query.trim()) {
       return {
         found: false,
@@ -56,7 +58,8 @@ const searchKnowledgeBase = tool({
         chunks: [],
       }
     }
-    if (!store || store.length === 0) {
+    // if (!store || store.length === 0) {
+    if (!chunks || chunks.length === 0) {
       console.log('🔧 searchKnowledgeBase 被调用，但知识库为空')
       return {
         found: false,
@@ -65,8 +68,10 @@ const searchKnowledgeBase = tool({
       };
     }
     try {
-      const results = store.map(item => ({
+      const results = chunks.map(item => ({
         text: item.text,
+        source: item.source,
+        index: item.index,
         score: localSimilarity(query, item.text)
       }))
         .sort((a, b) => b.score - a.score);
@@ -76,7 +81,12 @@ const searchKnowledgeBase = tool({
       return {
         found: true,
         bestScore: top[0]?.score ?? 0,
-        chunks: top.map(r => r.text.slice(0, 800)),
+        chunks: top.map(r => ({
+          source: r.source,
+          index: r.index,
+          score: Number(r.score.toFixed(3)),
+          text: r.text.slice(0,600)
+        })),
       };
     } catch (e: any) {
       console.error('❌ searchKnowledgeBase 执行出错:', e);
@@ -93,8 +103,10 @@ const getKnowledgeBaseStatus = tool({
     '获取当前已上传知识库的文档名和片段数量。当用户询问当前上传了什么文档、知识库有多少片段、知识库状态时调用此工具。',
   inputSchema: z.object({}),
   execute: async () => {
-    const store = globalForStore.vectorStore;
-    const count = store?.length ?? 0;
+    // const store = globalForStore.vectorStore;
+        const {chunks, kbName,chunkCount} = getKbState();
+
+    const count = chunks?.length ?? 0;
     if (count === 0) {
       console.log('🔧 getKnowledgeBaseStatus 被调用：知识库为空');
       return {
@@ -105,8 +117,8 @@ const getKnowledgeBaseStatus = tool({
     }
     const result = {
       uploaded: true,
-      kbName: globalForStore.kbName || '未知文档',
-      chunkCount: globalForStore.chunkCount ?? count,
+      kbName: kbName || '未知文档',
+      chunkCount: chunkCount ?? count,
     }
     console.log('🔧 getKnowledgeBaseStatus 被调用:', result);
     return result;
