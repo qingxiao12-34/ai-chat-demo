@@ -1,5 +1,12 @@
 'use client';
 
+type DocSummary = {
+  docId: string;
+  fileName: string;
+  chunkCount: number;
+  createdAt: number;
+}
+
 import { useChat } from '@ai-sdk/react';
 import { useState, useRef, useEffect } from 'react';
 import Markdown from 'react-markdown';
@@ -11,6 +18,48 @@ export default function Chat() {
   const [input, setInput] = useState('');
   const [kbName, setKbName] = useState<string>("");
   const [chunkCount, setChunkCount] = useState<number>(0);
+  const [docs, setDocs] = useState<DocSummary[]>([]);
+  const [totalChunks, setTotalChunks] = useState<number>(0);
+  const [kbLoading, setKbLoading] = useState<boolean>(false);
+  const refreshDocs = async () => {
+    try {
+      const res = await fetch('/api/documents', { cache: 'no-store' });
+      const data = await res.json();
+      setDocs(data.docs || []);
+      setTotalChunks(data.totalChunks || 0);
+    } catch (e) {
+      console.error('获取知识库文档列表失败', e);
+    }
+  };
+
+  useEffect(() => {
+    refreshDocs();
+  }, []);
+
+  const handleDeleteDoc = async (docId: string) => {
+    if (!confirm(`确认删除文档 ${docId}？`)) return;
+    try {
+      const res = await fetch(`/api/documents?docId=${encodeURIComponent(docId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(await res.text());
+      await refreshDocs();
+    } catch (e: any) {
+      alert('删除失败：' + e.message);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (!confirm('确认清空全部知识库？')) return;
+    try {
+      const res = await fetch('/api/documents?all=true', { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      await refreshDocs();
+    } catch (e: any) {
+      alert('清空失败：' + e.message);
+    }
+  };
+
 
   const { messages, sendMessage, status, stop, setMessages } = useChat({
     onError: (error) => {
@@ -33,18 +82,63 @@ export default function Chat() {
     setInput('');
   };
   const getMessageText = (message: any) =>
-  message.parts
-    ?.filter((part: any) => part.type === 'text')
-    .map((part: any) => part.text)
-    .join('') || '';
+    message.parts
+      ?.filter((part: any) => part.type === 'text')
+      .map((part: any) => part.text)
+      .join('') || '';
 
   return (
     <div className="flex flex-col w-full max-w-4xl py-6 mx-auto h-screen bg-gray-50">
       <button className="bg-red-100 text-red-600 px-3 py-1 rounded" onClick={() => setMessages([])}>
         清空对话
       </button>
-      <div className='px-4 text-xs text-gray-500'>
+      {/* <div className='px-4 text-xs text-gray-500'>
         当前知识库：{kbName? `${kbName}(${chunkCount}个片段)`: '尚未上传'}
+      </div> */}
+      <div className="px-4 pb-2 border-b bg-white">
+        <div className="flex items-center justify-between py-2">
+          <div className="text-xs text-gray-600">
+            知识库：{docs.length} 个文档 / {totalChunks} 个片段
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={refreshDocs}
+              className="text-xs px-2 py-1 bg-slate-100 rounded hover:bg-slate-200"
+            >
+              刷新
+            </button>
+            <button
+              onClick={handleClearAll}
+              disabled={docs.length === 0}
+              className="text-xs px-2 py-1 bg-red-100 text-red-600 rounded hover:bg-red-200 disabled:opacity-50"
+            >
+              清空知识库
+            </button>
+          </div>
+        </div>
+
+        {docs.length === 0 ? (
+          <div className="text-xs text-gray-400 pb-2">尚未上传任何文档</div>
+        ) : (
+          <ul className="space-y-1 pb-2">
+            {docs.map(d => (
+              <li
+                key={d.docId}
+                className="flex items-center justify-between text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1"
+              >
+                <span className="truncate mr-2">
+                  {d.fileName}（{d.chunkCount} 个片段）
+                </span>
+                <button
+                  onClick={() => handleDeleteDoc(d.docId)}
+                  className="text-red-500 hover:text-red-700"
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <div className="flex-1 overflow-y-auto mb-4 space-y-6 p-4">
         {messages.map(m => {
@@ -64,7 +158,7 @@ export default function Chat() {
                 {isUser && <div className="whitespace-pre-wrap">{getMessageText(m)}</div>}
 
                 {/* AI 消息使用 Markdown 和代码高亮 */}
-                             {/* AI 消息使用 Markdown、代码高亮和工具调用状态 */}
+                {/* AI 消息使用 Markdown、代码高亮和工具调用状态 */}
                 {!isUser && m.parts?.map((part: any, index) => {
                   // 1. 普通文本 / Markdown
                   if (part.type === 'text') {
@@ -136,13 +230,12 @@ export default function Chat() {
                     return (
                       <div
                         key={index}
-                        className={`my-2 text-xs rounded-lg border px-3 py-2 ${
-                          isError
+                        className={`my-2 text-xs rounded-lg border px-3 py-2 ${isError
                             ? 'bg-red-50 border-red-200 text-red-600'
                             : isRunning
                               ? 'bg-blue-50 border-blue-200 text-blue-600'
                               : 'bg-slate-50 border-slate-200 text-slate-600'
-                        }`}
+                          }`}
                       >
                         <div className="font-medium">{label}</div>
 
@@ -194,9 +287,12 @@ export default function Chat() {
                 {
                   !isUser && (
                     <div className="text-xs text-gray-400 mt-3 border-t border-gray-100 pt-2">
-                      {kbName? 
-                      `回答基于已上传文档《${kbName}》(共${chunkCount}个片段)检索生成`:
-                      "回答基于通用知识库生成（尚未上传知识库）"}
+                      {/* {kbName ?
+                        `回答基于已上传文档《${kbName}》(共${chunkCount}个片段)检索生成` :
+                        "回答基于通用知识库生成（尚未上传知识库）"} */}
+                        {docs.length > 0
+  ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
+  : '回答基于通用知识生成（尚未上传知识库）'}
                     </div>
                   )
                 }
@@ -216,7 +312,7 @@ export default function Chat() {
           onChange={async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
-            if(file.size > 2 * 1024* 1024) {
+            if (file.size > 2 * 1024 * 1024) {
               alert("文件不能超过2MB，请压缩后重试");
               e.target.value = "";
               return;
@@ -290,7 +386,6 @@ export default function Chat() {
             发送
           </button>
         )}
-
       </form>
     </div>
   );
