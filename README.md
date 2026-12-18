@@ -41,3 +41,7 @@ npm run dev
 ## 已知限制
 - 知识库存内存，重启 dev 服务后需重新上传
 - 尚未接持久化向量数据库（下一阶段可替换 Supabase/pgvector）
+本地持久化：data/kb.json，重启服务知识库不丢
+多文档：上传追加、同名覆盖、列表、删除、清空
+新增 API：GET /api/documents、DELETE /api/documents?docId=、DELETE /api/documents?all=true
+已知限制：单进程本地文件存储；Docker 部署时需挂载 ./data 卷

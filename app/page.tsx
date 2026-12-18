@@ -231,10 +231,10 @@ export default function Chat() {
                       <div
                         key={index}
                         className={`my-2 text-xs rounded-lg border px-3 py-2 ${isError
-                            ? 'bg-red-50 border-red-200 text-red-600'
-                            : isRunning
-                              ? 'bg-blue-50 border-blue-200 text-blue-600'
-                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                          ? 'bg-red-50 border-red-200 text-red-600'
+                          : isRunning
+                            ? 'bg-blue-50 border-blue-200 text-blue-600'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
                           }`}
                       >
                         <div className="font-medium">{label}</div>
@@ -254,13 +254,39 @@ export default function Chat() {
                         {/* 👇 这里就是截图里的代码：searchKnowledgeBase 的证据摘要 */}
                         {!isRunning && !isError && output && toolName === 'searchKnowledgeBase' && (
                           <div className="mt-1 space-y-1">
+                            <div className="text-[11px] text-slate-500">
+                              found: {String(output?.found)} · 阈值 {output?.threshold ?? '-'} · 最高分 {output?.bestScore ?? '-'}
+                            </div>
+                            {
+                              output?.found === false && (
+                                <div className='text-[11px] text-amber-600 break-all'>
+                                  {String(output?.reason ?? '未命中')}
+                                </div>
+                              )
+                            }
                             {(Array.isArray(output?.chunks) ? output.chunks : [])
-                              .slice(0, 2)
+                              .slice(0, 3)
                               .map((c: any, i: number) => (
                                 <div key={i} className="rounded bg-white/70 border border-slate-200 p-2">
                                   <div className="text-[11px] text-slate-500">
-                                    来源：{c.source ?? '未知'} · 片段 #{typeof c.index === 'number' ? c.index + 1 : '?'} · 得分 {c.score ?? '-'}
+                                    [{c.ref ?? i + 1}] 来源：{c.source ?? '未知'} · 片段 #{typeof c.index === 'number' ? c.index + 1 : '?'} · 得分 {c.score ?? '-'}（相似 {c.similarity ?? '-'} / 命中率 {c.keywordHitRatio ?? '-'}）
                                   </div>
+                                  {
+                                    Array.isArray(c.matchedTerms) && c.matchedTerms.length > 0 && (
+                                      <div className='mt-1 flex flex-wrap gap-1'>
+                                        {
+                                          c.matchedTerms.map((t: string, j:number) =>{
+                                            <span
+                                              key={j}
+                                              className="text-[10px] bg-blue-50 text-blue-600 border border-blue-200 rounded px-1">
+                                                {t}
+                                            </span>
+                                          })
+                                        }
+                                      </div>
+                                    )
+                                  }
+
                                   <div className="text-[11px] text-slate-700 line-clamp-2 break-all">
                                     {String(c.text ?? '').slice(0, 160)}
                                   </div>
@@ -290,9 +316,9 @@ export default function Chat() {
                       {/* {kbName ?
                         `回答基于已上传文档《${kbName}》(共${chunkCount}个片段)检索生成` :
                         "回答基于通用知识库生成（尚未上传知识库）"} */}
-                        {docs.length > 0
-  ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
-  : '回答基于通用知识生成（尚未上传知识库）'}
+                      {docs.length > 0
+                        ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
+                        : '回答基于通用知识生成（尚未上传知识库）'}
                     </div>
                   )
                 }

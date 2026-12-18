@@ -63,3 +63,65 @@ export function splitTextIntoChunks(
   }
   return chunks;
 }
+
+// 简单停用词表，避免"的、了、是、什么"等把命中率拉低
+const STOP_WORDS = new Set([
+  '的', '了', '是', '在', '和', '与', '及', '或', '也', '就', '都',
+  '什么', '怎么', '如何', '请问', '一下', '这个', '那个', '我们', '你们',
+]);
+
+// 提取 query 的有效 token：中文 bigram + 英文/数字词
+export function extractQueryTerms(query: string): string[] {
+  const clean = query.toLowerCase();
+  const terms = new Set<string>();
+  // 英文/数字
+  const words = clean.match(/[a-z0-9]+/g) || [];
+  for (const w of words) {
+    if (w.length >= 2) terms.add(w);
+  }
+  // 中文bigram
+  const chinese = clean.match(/[\u4e00-\u9fa5]+/g) || []
+  for (const seg of chinese) {
+    if (seg.length === 1) {
+      if (!STOP_WORDS.has(seg)) terms.add(seg);
+      continue
+    }
+    for (let i = 0; i < seg.length; i++) {
+      const bg = seg.slice(i, i+2);
+      if(!STOP_WORDS.has(bg)) terms.add(bg)
+    }
+  }
+  return Array.from(terms);
+}
+
+export type HybridScoreResult = {
+  score: number;          // 综合分 0-1
+  similarity: number;     // 原 bigram 余弦
+  keywordHitRatio: number;// 关键词命中率 0-1
+  matchedTerms: string[]; // 命中的词
+};
+
+export function hybridScore(query: string, text: string): HybridScoreResult {
+  const similarity = localSimilarity(query, text);
+  const terms = extractQueryTerms(query);
+
+  if (terms.length === 0) {
+    return { score: similarity, similarity, keywordHitRatio: 0, matchedTerms: [] };
+  }
+
+  const lower = text.toLowerCase();
+  const matchedTerms: string[] = [];
+  for (const t of terms) {
+    if (lower.includes(t)) matchedTerms.push(t);
+  }
+
+  const keywordHitRatio = matchedTerms.length / terms.length;
+  const score = similarity * 0.7 + keywordHitRatio * 0.3;
+
+  return {
+    score,
+    similarity,
+    keywordHitRatio,
+    matchedTerms: matchedTerms.slice(0, 8),
+  };
+}

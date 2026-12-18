@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { splitTextIntoChunks, localSimilarity } from './localSearch';
+import { splitTextIntoChunks, localSimilarity, hybridScore, extractQueryTerms } from './localSearch';
 
 describe('splitTextIntoChunks', () => {
   it('空文本返回空数组', () => {
@@ -47,3 +47,29 @@ describe('localSimilarity', () => {
     );
   });
 });
+
+describe('extractQueryTerms', () => {
+  it('过滤停用词并提取中英文 token' ,() =>{
+    const terms = extractQueryTerms('我们的项目代号是什么？ Next.js15');
+    expect(terms).toContain("next");
+    expect(terms).toContain("项目");
+    expect(terms).not.toContain("什么");
+  });
+});
+
+describe('hybridScore', () => {
+  it('命中关键词时综合分高于不相关文本',() => {
+    const q = '项目代号是什么';
+    const rel = hybridScore(q, '我们的项目代号是【银河】');
+    const irr = hybridScore(q, '图片必须懒加载');
+    expect(rel.score).toBeGreaterThan(irr.score);
+    expect(rel.matchedTerms.length).toBeGreaterThan(0);
+    expect(rel.keywordHitRatio).toBeGreaterThan(0);
+  });
+
+  it('空 query 时返回 similarity兜底', () =>{
+    const r = hybridScore('', '任意文本');
+    expect(r.score).toBe(0);
+    expect(r.matchedTerms).toEqual([])
+  })
+})
