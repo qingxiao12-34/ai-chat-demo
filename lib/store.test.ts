@@ -1,23 +1,131 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { getKbState, replaceKb, resetKb } from './store';
+import {
+  getKbState,
+  upsertDoc,
+  removeDoc,
+  clearAllDocs,
+  getAllChunks,
+  listDocSummaries,
+} from './store';
 
 beforeEach(() => {
-  resetKb();
+  clearAllDocs();
 });
 
-describe('kb store', () => {
+describe('kb store (multi-doc)', () => {
   it('初始为空', () => {
     const s = getKbState();
-    expect(s.chunks).toEqual([]);
-    expect(s.chunkCount).toBe(0);
+    expect(s.docs).toEqual([]);
+    expect(s.updatedAt).toBeNull();
   });
 
-  it('replaceKb 覆盖旧数据', () => {
-    replaceKb([{ id: 'a-0', text: 'old', source: 'a.txt', index: 0 }], 'a.txt');
-    replaceKb([{ id: 'b-0', text: 'new', source: 'b.pdf', index: 0 }], 'b.pdf');
+  it('upsertDoc 可追加多个文档', () => {
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [
+        { id: 'a-0', index: 0, text: '旧内容' },
+      ],
+    });
+
+    upsertDoc({
+      docId: 'b.pdf',
+      fileName: 'b.pdf',
+      createdAt: Date.now(),
+      chunks: [
+        { id: 'b-0', index: 0, text: '新内容' },
+      ],
+    });
+
     const s = getKbState();
-    expect(s.kbName).toBe('b.pdf');
-    expect(s.chunkCount).toBe(1);
-    expect(s.chunks[0].text).toBe('new');
+    expect(s.docs.length).toBe(2);
+
+    const summaries = listDocSummaries();
+    expect(summaries.map(d => d.fileName)).toContain('a.txt');
+    expect(summaries.map(d => d.fileName)).toContain('b.pdf');
+  });
+
+  it('同名 docId 会覆盖旧文档', () => {
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [{ id: 'a-0', index: 0, text: '旧内容' }],
+    });
+
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [{ id: 'a-0', index: 0, text: '新内容' }],
+    });
+
+    const s = getKbState();
+    expect(s.docs.length).toBe(1);
+    expect(s.docs[0].chunks[0].text).toBe('新内容');
+  });
+
+  it('removeDoc 删除指定文档', () => {
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [{ id: 'a-0', index: 0, text: 'A' }],
+    });
+
+    upsertDoc({
+      docId: 'b.pdf',
+      fileName: 'b.pdf',
+      createdAt: Date.now(),
+      chunks: [{ id: 'b-0', index: 0, text: 'B' }],
+    });
+
+    removeDoc('a.txt');
+
+    const s = getKbState();
+    expect(s.docs.length).toBe(1);
+    expect(s.docs[0].docId).toBe('b.pdf');
+  });
+
+  it('clearAllDocs 清空全部文档', () => {
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [{ id: 'a-0', index: 0, text: 'A' }],
+    });
+
+    clearAllDocs();
+
+    const s = getKbState();
+    expect(s.docs).toEqual([]);
+    expect(getAllChunks()).toEqual([]);
+  });
+
+  it('getAllChunks 汇总所有文档片段并带 fileName', () => {
+    upsertDoc({
+      docId: 'a.txt',
+      fileName: 'a.txt',
+      createdAt: Date.now(),
+      chunks: [
+        { id: 'a-0', index: 0, text: 'A0' },
+        { id: 'a-1', index: 1, text: 'A1' },
+      ],
+    });
+
+    upsertDoc({
+      docId: 'b.pdf',
+      fileName: 'b.pdf',
+      createdAt: Date.now(),
+      chunks: [
+        { id: 'b-0', index: 0, text: 'B0' },
+      ],
+    });
+
+    const all = getAllChunks();
+    expect(all.length).toBe(3);
+    expect(all.some(c => c.fileName === 'a.txt' && c.text === 'A0')).toBe(true);
+    expect(all.some(c => c.fileName === 'b.pdf' && c.text === 'B0')).toBe(true);
   });
 });

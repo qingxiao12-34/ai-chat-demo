@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  // output: 'standalone', // 保留你已有的turbopack/cachecomponents等有效配置
   experimental: {
     agentFeedback: true,
   },

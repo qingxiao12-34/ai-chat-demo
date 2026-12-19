@@ -45,3 +45,18 @@ npm run dev
 多文档：上传追加、同名覆盖、列表、删除、清空
 新增 API：GET /api/documents、DELETE /api/documents?docId=、DELETE /api/documents?all=true
 已知限制：单进程本地文件存储；Docker 部署时需挂载 ./data 卷
+## 评测
+
+- 离线评测：`npm run eval`
+  - 测试集：`eval/qa.json`（15 条，覆盖 in-doc / out-of-doc / time-tool / kb-status-tool / general）
+  - Fixture：`eval/fixtures/test.md`
+  - 只评测本地检索 + 阈值逻辑，不调用 DeepSeek
+  - 指标：in-doc Top1/Top3 命中率、out-of-doc 拦截率、平均检索耗时
+  - 报告：`eval/report.md`
+- 当前指标（2026-12-17）：
+  - in-doc Top1 命中率：xx%
+  - in-doc Top3 命中率：xx%
+  - out-of-doc 拦截率：xx%
+  - 平均检索耗时：x.xx ms
+  - `MIN_SCORE = 0.xx`
+- 端到端抽测：手工记录在 `eval/report.md` 末尾
