@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  // output: 'standalone', // 保留你已有的turbopack/cachecomponents等有效配置
+  // output: 'standalone', // 保留你已有的turbopack/cachecomponents等有效配置npx next typegen
   experimental: {
     agentFeedback: true,
   },
