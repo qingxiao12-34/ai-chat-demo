@@ -13,6 +13,10 @@ type ChatSession = {
   updatedAt: number;
   messages: any[];
 }
+type PreviewDoc = {
+  fileName: string;
+  chunks: { id: string; index: number; text: string }[];
+};
 const STORAGE_KEY = 'ai_chat_sessions_v1';
 const MAX_SESSIONS = 20;
 
@@ -107,6 +111,9 @@ export default function Chat() {
   const prevStatusRef = useRef<string>('');
   const shouldAutoScrollRef = useRef(true);
   const [copiedId, setCopiedId] = useState<string>('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const refreshDocs = async () => {
     try {
@@ -170,15 +177,19 @@ export default function Chat() {
   //   sendMessage({ text: input });
   //   setInput('');
   // };
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitInput = () => {
     if (!input.trim() || isLoading) return;
     setErrorMsg('');
     shouldAutoScrollRef.current = true;
     requestStartRef.current = performance.now();
     sendMessage({ text: input });
     setInput('');
+  }
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitInput();
   };
+
   const getMessageText = (message: any) =>
     message.parts
       ?.filter((part: any) => part.type === 'text')
@@ -224,6 +235,27 @@ export default function Chat() {
     const text = getMessageText(firstUser || {}).trim();
     if (!text) return fallback;
     return text.slice(0, 18) + (text.length > 18 ? '…' : '');
+  };
+
+  const handlePreviewDoc = async (docId: string) => {
+    setPreviewLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch(
+        `/api/documents?docId=${encodeURIComponent(docId)}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setPreviewDoc({
+        fileName: data.fileName,
+        chunks: data.chunks || [],
+      });
+    } catch (e: any) {
+      setErrorMsg('预览片段失败：' + e.message);
+    } finally {
+      setPreviewLoading(false);
+    }
   };
   useEffect(() => {
     const { sessions: loaded, activeId } = loadSessionStore();
@@ -373,10 +405,10 @@ export default function Chat() {
       sendMessage({ text: lastUserText });
     }, 0);
   };
-  // useEffect(() => {
-  //   if (!shouldAutoScrollRef.current) return;
-  //   messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  // }, [messages]);
+  useEffect(() => {
+    if (!shouldAutoScrollRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
   useEffect(() => {
     const prev = prevStatusRef.current;
@@ -397,8 +429,123 @@ export default function Chat() {
     prevStatusRef.current = curr;
   }, [status, messages]);
 
+  const uploadFile = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    if (
+      !lower.endsWith('.txt') &&
+      !lower.endsWith('.md') &&
+      !lower.endsWith('.pdf')
+    ) {
+      setErrorMsg('仅支持 .txt / .md / .pdf 文件');
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      setErrorMsg('文件不能超过 2MB，请压缩后重试');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    setKbLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await new Promise<{ chunksCount: number }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload');
+
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              resolve(JSON.parse(xhr.responseText));
+            } catch {
+              reject(new Error('解析响应失败: ' + xhr.responseText));
+            }
+          } else {
+            reject(new Error(`请求失败 (HTTP ${xhr.status}): ` + xhr.responseText));
+          }
+        };
+
+        xhr.onerror = () => reject(new Error('网络错误'));
+        xhr.send(formData);
+      });
+
+      await refreshDocs();
+      setKbName(file.name);
+      setChunkCount(data.chunksCount);
+    } catch (error: any) {
+      setErrorMsg('上传失败：' + error.message);
+    } finally {
+      setKbLoading(false);
+    }
+  };
+  const handleExportCurrent = () => {
+    const current = sessions.find(s => s.id === activeSessionId);
+    if (!current || messages.length === 0) {
+      setErrorMsg('当前会话没有可导出的消息');
+      return;
+    }
+
+    const lines: string[] = [];
+    lines.push(`# ${current.title || 'AI 会话'}`);
+    lines.push('');
+    lines.push(`导出时间：${new Date().toLocaleString()}`);
+    lines.push('');
+
+    for (const m of messages) {
+      if (m.role === 'user') {
+        lines.push('## 你');
+        lines.push('');
+        lines.push(getMessageText(m));
+        lines.push('');
+      } else {
+        lines.push('## AI');
+        lines.push('');
+        lines.push(getMessageText(m));
+        lines.push('');
+      }
+    }
+
+    const blob = new Blob([lines.join('\n')], {
+      type: 'text/markdown;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(current.title || 'ai-chat').replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="flex flex-col w-full max-w-4xl mx-auto h-[100dvh] bg-gray-50 border-x border-gray-200">
+    <div
+      className="relative flex flex-col w-full max-w-4xl mx-auto h-[100dvh] bg-gray-50 border-x border-gray-200"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setIsDragging(false);
+      }}
+      onDrop={async (e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) await uploadFile(file);
+      }}
+    >
+      {/* 拖拽蒙层 */}
+      {isDragging && (
+        <div className="absolute inset-0 z-50 bg-blue-600/10 border-2 border-dashed border-blue-500 rounded-lg flex items-center justify-center pointer-events-none">
+          <div className="bg-white px-4 py-2 rounded-lg shadow text-sm text-blue-700">
+            松开鼠标上传知识库（.txt / .md / .pdf）
+          </div>
+        </div>
+      )}
+
       {/* 顶部：会话栏 + 知识库管理 */}
       <div className="bg-white border-b border-gray-200 px-4 py-3 space-y-3">
         <div>
@@ -415,6 +562,12 @@ export default function Chat() {
             >
               清空当前对话
             </button>
+            <button
+              onClick={handleExportCurrent}
+              className="text-xs px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200"
+            >
+              导出 Markdown
+            </button>
             <span className="text-xs text-gray-400 ml-auto truncate max-w-[220px]">
               当前会话：{sessions.find(s => s.id === activeSessionId)?.title || '新会话'}
             </span>
@@ -425,8 +578,8 @@ export default function Chat() {
               <div
                 key={s.id}
                 className={`flex items-center gap-1 shrink-0 text-xs px-2 py-1 rounded-lg border cursor-pointer ${s.id === activeSessionId
-                  ? 'bg-blue-50 border-blue-300 text-blue-700'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    ? 'bg-blue-50 border-blue-300 text-blue-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 onClick={() => handleSwitchSession(s.id)}
               >
@@ -477,9 +630,14 @@ export default function Chat() {
                   key={d.docId}
                   className="flex items-center justify-between text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1"
                 >
-                  <span className="truncate mr-2">
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewDoc(d.docId)}
+                    className="truncate mr-2 text-left hover:text-blue-600 hover:underline underline-offset-2"
+                    title="查看分片"
+                  >
                     {d.fileName}（{d.chunkCount} 个片段）
-                  </span>
+                  </button>
                   <button
                     onClick={() => handleDeleteDoc(d.docId)}
                     className="text-red-500 hover:text-red-700 shrink-0"
@@ -492,6 +650,8 @@ export default function Chat() {
           )}
         </div>
       </div>
+
+      {/* 错误提示 */}
       {errorMsg && (
         <div className="mx-4 mt-2 text-xs bg-red-50 border border-red-200 text-red-600 rounded-lg px-3 py-2 flex items-center justify-between">
           <span className="break-all">{errorMsg}</span>
@@ -515,11 +675,6 @@ export default function Chat() {
         }}
         className="flex-1 overflow-y-auto px-4 py-4 space-y-6"
       >
-        {/* {messages.length === 0 && (
-          <div className="text-center text-gray-400 mt-16 space-y-2">
-            <p className="text-sm">可以直接提问，或先上传知识库文档（.txt / .md / .pdf）</p>
-          </div>
-        )} */}
         {messages.length === 0 && (
           <div className="text-center text-gray-400 mt-16 space-y-3">
             <p className="text-sm">
@@ -536,10 +691,6 @@ export default function Chat() {
                   key={q}
                   type="button"
                   onClick={() => {
-                    // if (isLoading) return;
-                    // shouldAutoScrollRef.current = true;
-                    // setErrorMsg('');
-                    // sendMessage({ text: q });
                     if (isLoading) return;
                     shouldAutoScrollRef.current = true;
                     setErrorMsg('');
@@ -559,48 +710,48 @@ export default function Chat() {
         {messages.map((m, msgIndex) => {
           const isUser = m.role === 'user';
           const isLastAssistant = !isUser && msgIndex === messages.length - 1;
+
           return (
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
                 className={`max-w-[90%] sm:max-w-[85%] p-4 rounded-xl ${isUser
-                  ? 'bg-blue-600 text-white rounded-br-none'
-                  : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
+                    ? 'bg-blue-600 text-white rounded-br-none'
+                    : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
                   }`}
               >
-                {/* <div className="font-bold text-sm mb-2 opacity-70">
-                  {isUser ? '你' : 'AI 导师'}
-                </div> */}
                 <div className="flex items-center justify-between mb-2">
                   <div className="font-bold text-sm opacity-70">
                     {isUser ? '你' : 'AI 导师'}
                   </div>
                   {!isUser && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const text = getMessageText(m);
-                        if (!text) return;
-                        try {
-                          await navigator.clipboard.writeText(text);
-                          setCopiedId(m.id);
-                          setTimeout(() => setCopiedId(''), 1500);
-                        } catch {
-                          setErrorMsg('复制失败，请手动选择文本复制');
-                        }
-                      }}
-                      className="text-[11px] text-slate-400 hover:text-slate-600"
-                    >
-                      {copiedId === m.id ? '已复制' : '复制'}
-                    </button>
-                  )}
-                  {isLastAssistant && !isLoading && (
-                    <button
-                      type="button"
-                      onClick={handleRegenerate}
-                      className="text-[11px] text-slate-400 hover:text-slate-600"
-                    >
-                      重新生成
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const text = getMessageText(m);
+                          if (!text) return;
+                          try {
+                            await navigator.clipboard.writeText(text);
+                            setCopiedId(m.id);
+                            setTimeout(() => setCopiedId(''), 1500);
+                          } catch {
+                            setErrorMsg('复制失败，请手动选择文本复制');
+                          }
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-600"
+                      >
+                        {copiedId === m.id ? '已复制' : '复制'}
+                      </button>
+                      {isLastAssistant && !isLoading && (
+                        <button
+                          type="button"
+                          onClick={handleRegenerate}
+                          className="text-[11px] text-slate-400 hover:text-slate-600"
+                        >
+                          重新生成
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -678,13 +829,18 @@ export default function Chat() {
                         <div
                           key={index}
                           className={`my-2 text-xs rounded-lg border px-3 py-2 ${isError
-                            ? 'bg-red-50 border-red-200 text-red-600'
-                            : isRunning
-                              ? 'bg-blue-50 border-blue-200 text-blue-600'
-                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                              ? 'bg-red-50 border-red-200 text-red-600'
+                              : isRunning
+                                ? 'bg-blue-50 border-blue-200 text-blue-600'
+                                : 'bg-slate-50 border-slate-200 text-slate-600'
                             }`}
                         >
-                          <div className="font-medium">{label}</div>
+                          <div className="font-medium flex items-center gap-2">
+                            {isRunning && (
+                              <span className="inline-block w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                            )}
+                            {label}
+                          </div>
 
                           {input && Object.keys(input).length > 0 && (
                             <div className="mt-1 opacity-80 break-all">
@@ -745,9 +901,6 @@ export default function Chat() {
                                           </div>
                                         )}
 
-                                      {/* <div className="text-[11px] text-slate-700 line-clamp-2 break-all">
-                                        {String(c.text ?? '').slice(0, 160)}
-                                      </div> */}
                                       <div className="text-[11px] text-slate-700 break-all">
                                         <HighlightText
                                           text={String(c.text ?? '').slice(0, 160)}
@@ -786,10 +939,6 @@ export default function Chat() {
                                 </pre>
                               </details>
                             )}
-
-                          {isRunning && (
-                            <span className="inline-block w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mr-1 align-middle" />
-                          )}
                         </div>
                       );
                     }
@@ -797,13 +946,6 @@ export default function Chat() {
                     return null;
                   })}
 
-                {/* {!isUser && (
-                  <div className="text-xs text-gray-400 mt-3 border-t border-gray-100 pt-2">
-                    {docs.length > 0
-                      ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
-                      : '回答基于通用知识生成（尚未上传知识库）'}
-                  </div>
-                )} */}
                 {!isUser && (
                   <div className="text-xs text-gray-400 mt-3 border-t border-gray-100 pt-2 space-y-1">
                     {(() => {
@@ -819,7 +961,10 @@ export default function Chat() {
                       if (!duration && toolCount === 0) return null;
 
                       return (
-                        <div className="text-[11px] text-slate-400 flex items-center gap-2" data-tick={timingTick}>
+                        <div
+                          className="text-[11px] text-slate-400 flex items-center gap-2"
+                          data-tick={timingTick}
+                        >
                           {duration && <span>耗时 {(duration / 1000).toFixed(2)}s</span>}
                           {toolCount > 0 && <span>调用 {toolCount} 个工具</span>}
                         </div>
@@ -850,56 +995,15 @@ export default function Chat() {
             accept=".txt,.md,.pdf"
             onChange={async (e) => {
               const file = e.target.files?.[0];
-              if (!file) return;
-
-              if (file.size > 2 * 1024 * 1024) {
-                setErrorMsg('文件不能超过 2MB，请压缩后重试');
-                e.target.value = '';
-                return;
-              }
-
-              const formData = new FormData();
-              formData.append('file', file);
-
-              setKbLoading(true);
-              setErrorMsg('');
-              try {
-                const data = await new Promise<{ chunksCount: number }>((resolve, reject) => {
-                  const xhr = new XMLHttpRequest();
-                  xhr.open('POST', '/api/upload');
-
-                  xhr.onload = () => {
-                    if (xhr.status >= 200 && xhr.status < 300) {
-                      try {
-                        resolve(JSON.parse(xhr.responseText));
-                      } catch {
-                        reject(new Error('解析响应失败: ' + xhr.responseText));
-                      }
-                    } else {
-                      reject(new Error(`请求失败 (HTTP ${xhr.status}): ` + xhr.responseText));
-                    }
-                  };
-
-                  xhr.onerror = () => reject(new Error('网络错误'));
-                  xhr.send(formData);
-                });
-
-                await refreshDocs();
-                setKbName(file.name);
-                setChunkCount(data.chunksCount);
-              } catch (error: any) {
-                setErrorMsg('上传失败：' + error.message);
-              } finally {
-                setKbLoading(false);
-                e.target.value = '';
-              }
+              if (file) await uploadFile(file);
+              e.target.value = '';
             }}
           />
           <label
             htmlFor="file-upload"
             className={`flex items-center justify-center px-4 py-2 bg-gray-200 rounded-lg text-sm text-gray-700 shadow-sm transition-colors ${kbLoading
-              ? 'opacity-50 pointer-events-none'
-              : 'cursor-pointer hover:bg-gray-300'
+                ? 'opacity-50 pointer-events-none'
+                : 'cursor-pointer hover:bg-gray-300'
               }`}
           >
             {kbLoading ? '解析中…' : '📎 点击上传知识库 (.txt/.md/.pdf)'}
@@ -907,11 +1011,18 @@ export default function Chat() {
         </div>
 
         <form onSubmit={handleSubmit} className="flex gap-2">
-          <input
-            className="flex-1 min-w-0 p-3 border border-gray-300 rounded-lg shadow-sm text-black focus:outline-none focus:ring-2 focus:ring-blue-500"
+          <textarea
+            rows={1}
+            className="flex-1 min-w-0 p-3 border border-gray-300 rounded-lg shadow-sm text-black focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none max-h-32 overflow-y-auto"
             value={input}
-            placeholder="问我任何前端问题，例如：用 TypeScript 写一个防抖函数..."
+            placeholder="输入问题，Enter 发送，Shift+Enter 换行"
             onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submitInput();
+              }
+            }}
             disabled={isLoading}
           />
           {isLoading ? (
@@ -933,6 +1044,45 @@ export default function Chat() {
           )}
         </form>
       </div>
+
+      {/* 文档分片预览弹窗 */}
+      {previewDoc && (
+        <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
+              <div className="text-sm font-bold truncate">
+                {previewDoc.fileName} 的分片
+              </div>
+              <button
+                onClick={() => setPreviewDoc(null)}
+                className="text-sm text-slate-500 hover:text-slate-700"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3">
+              {previewDoc.chunks.length === 0 ? (
+                <div className="text-xs text-gray-400">暂无分片</div>
+              ) : (
+                previewDoc.chunks.map(c => (
+                  <div
+                    key={c.id}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded p-2"
+                  >
+                    <div className="text-slate-500 mb-1">
+                      片段 #{c.index + 1}
+                    </div>
+                    <div className="text-slate-700 whitespace-pre-wrap break-all">
+                      {c.text}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

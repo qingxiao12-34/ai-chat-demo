@@ -1,4 +1,5 @@
 import {
+  getKbState,
   listDocSummaries,
   removeDoc,
   clearAllDocs,
@@ -6,8 +7,29 @@ import {
 } from '@/lib/store';
 import { ensureKbLoaded, persistKb } from '@/lib/persistence';
 
-export async function GET() {
+export async function GET(req: Request) {
   await ensureKbLoaded();
+  const url = new URL(req.url);
+  const docId = url.searchParams.get('docId');
+
+  if (docId) {
+    const state = getKbState();
+    const doc = state.docs.find(d => d.docId === docId);
+    if (!doc) {
+      return Response.json({ error: '文档不存在' }, { status: 404 });
+    }
+    return Response.json({
+      docId: doc.docId,
+      fileName: doc.fileName,
+      chunkCount: doc.chunks.length,
+      chunks: doc.chunks.map(c => ({
+        id: c.id,
+        index: c.index,
+        text: c.text,
+      })),
+    });
+  }
+
   const docs = listDocSummaries();
   const totalChunks = getAllChunks().length;
   return Response.json({ docs, totalChunks });
