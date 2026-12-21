@@ -24,6 +24,33 @@ import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
+const HighlightText = ({ text, terms }: { text: string; terms?: string[] }) => {
+  const list = (terms || []).filter(Boolean);
+  if (!text) return null;
+  if (list.length === 0) return <>{text}</>;
+
+  const escaped = list.map(t =>
+    t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  );
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+
+  return (
+    <>
+      {parts.map((p, i) => {
+        const isHit = list.some(t => t.toLowerCase() === p.toLowerCase());
+        return isHit ? (
+          <mark key={i} className="bg-yellow-200 text-slate-900 px-0.5 rounded">
+            {p}
+          </mark>
+        ) : (
+          <span key={i}>{p}</span>
+        );
+      })}
+    </>
+  );
+};
+
 export default function Chat() {
   const [input, setInput] = useState('');
   const [kbName, setKbName] = useState<string>("");
@@ -33,6 +60,10 @@ export default function Chat() {
   const [kbLoading, setKbLoading] = useState<boolean>(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const [copiedId, setCopiedId] = useState<string>('');
 
   const refreshDocs = async () => {
     try {
@@ -76,7 +107,7 @@ export default function Chat() {
 
   const { messages, sendMessage, status, stop, setMessages } = useChat({
     onError: (error) => {
-      alert("请求失败了：" + error.message);
+      setErrorMsg("请求失败了：" + error.message);
     }
   }
   );
@@ -91,6 +122,8 @@ export default function Chat() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
+    setErrorMsg('');
+    shouldAutoScrollRef.current = true;
     sendMessage({ text: input });
     setInput('');
   };
@@ -259,8 +292,12 @@ export default function Chat() {
       return next;
     });
   };
+  useEffect(() => {
+    if (!shouldAutoScrollRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-   return (
+  return (
     <div className="flex flex-col w-full max-w-4xl mx-auto h-[100dvh] bg-gray-50 border-x border-gray-200">
       {/* 顶部：会话栏 + 知识库管理 */}
       <div className="bg-white border-b border-gray-200 px-4 py-3 space-y-3">
@@ -287,11 +324,10 @@ export default function Chat() {
             {sessions.map(s => (
               <div
                 key={s.id}
-                className={`flex items-center gap-1 shrink-0 text-xs px-2 py-1 rounded-lg border cursor-pointer ${
-                  s.id === activeSessionId
-                    ? 'bg-blue-50 border-blue-300 text-blue-700'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
+                className={`flex items-center gap-1 shrink-0 text-xs px-2 py-1 rounded-lg border cursor-pointer ${s.id === activeSessionId
+                  ? 'bg-blue-50 border-blue-300 text-blue-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
                 onClick={() => handleSwitchSession(s.id)}
               >
                 <span className="max-w-[120px] truncate">{s.title || '新会话'}</span>
@@ -356,12 +392,62 @@ export default function Chat() {
           )}
         </div>
       </div>
+      {errorMsg && (
+        <div className="mx-4 mt-2 text-xs bg-red-50 border border-red-200 text-red-600 rounded-lg px-3 py-2 flex items-center justify-between">
+          <span className="break-all">{errorMsg}</span>
+          <button
+            onClick={() => setErrorMsg('')}
+            className="ml-2 underline shrink-0"
+          >
+            关闭
+          </button>
+        </div>
+      )}
 
       {/* 聊天记录区 */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
-        {messages.length === 0 && (
+      <div
+        ref={scrollContainerRef}
+        onScroll={() => {
+          const el = scrollContainerRef.current;
+          if (!el) return;
+          const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+          shouldAutoScrollRef.current = distance < 80;
+        }}
+        className="flex-1 overflow-y-auto px-4 py-4 space-y-6"
+      >
+        {/* {messages.length === 0 && (
           <div className="text-center text-gray-400 mt-16 space-y-2">
             <p className="text-sm">可以直接提问，或先上传知识库文档（.txt / .md / .pdf）</p>
+          </div>
+        )} */}
+        {messages.length === 0 && (
+          <div className="text-center text-gray-400 mt-16 space-y-3">
+            <p className="text-sm">
+              可以直接提问，或先上传知识库文档（.txt / .md / .pdf）
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 max-w-2xl mx-auto px-4">
+              {[
+                '我们的项目代号是什么？前端主框架用什么？',
+                '现在几点了？',
+                '当前知识库有多少片段？',
+                '用 TypeScript 写一个防抖函数',
+              ].map(q => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => {
+                    if (isLoading) return;
+                    shouldAutoScrollRef.current = true;
+                    setErrorMsg('');
+                    sendMessage({ text: q });
+                  }}
+                  disabled={isLoading}
+                  className="text-xs px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:bg-slate-50 text-slate-600 disabled:opacity-50"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -371,14 +457,37 @@ export default function Chat() {
           return (
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
-                className={`max-w-[90%] sm:max-w-[85%] p-4 rounded-xl ${
-                  isUser
-                    ? 'bg-blue-600 text-white rounded-br-none'
-                    : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
-                }`}
+                className={`max-w-[90%] sm:max-w-[85%] p-4 rounded-xl ${isUser
+                  ? 'bg-blue-600 text-white rounded-br-none'
+                  : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
+                  }`}
               >
-                <div className="font-bold text-sm mb-2 opacity-70">
+                {/* <div className="font-bold text-sm mb-2 opacity-70">
                   {isUser ? '你' : 'AI 导师'}
+                </div> */}
+                <div className="flex items-center justify-between mb-2">
+                  <div className="font-bold text-sm opacity-70">
+                    {isUser ? '你' : 'AI 导师'}
+                  </div>
+                  {!isUser && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const text = getMessageText(m);
+                        if (!text) return;
+                        try {
+                          await navigator.clipboard.writeText(text);
+                          setCopiedId(m.id);
+                          setTimeout(() => setCopiedId(''), 1500);
+                        } catch {
+                          setErrorMsg('复制失败，请手动选择文本复制');
+                        }
+                      }}
+                      className="text-[11px] text-slate-400 hover:text-slate-600"
+                    >
+                      {copiedId === m.id ? '已复制' : '复制'}
+                    </button>
+                  )}
                 </div>
 
                 {isUser && (
@@ -461,13 +570,12 @@ export default function Chat() {
                       return (
                         <div
                           key={index}
-                          className={`my-2 text-xs rounded-lg border px-3 py-2 ${
-                            isError
-                              ? 'bg-red-50 border-red-200 text-red-600'
-                              : isRunning
-                                ? 'bg-blue-50 border-blue-200 text-blue-600'
-                                : 'bg-slate-50 border-slate-200 text-slate-600'
-                          }`}
+                          className={`my-2 text-xs rounded-lg border px-3 py-2 ${isError
+                            ? 'bg-red-50 border-red-200 text-red-600'
+                            : isRunning
+                              ? 'bg-blue-50 border-blue-200 text-blue-600'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
                         >
                           <div className="font-medium">{label}</div>
 
@@ -530,9 +638,29 @@ export default function Chat() {
                                           </div>
                                         )}
 
-                                      <div className="text-[11px] text-slate-700 line-clamp-2 break-all">
+                                      {/* <div className="text-[11px] text-slate-700 line-clamp-2 break-all">
                                         {String(c.text ?? '').slice(0, 160)}
+                                      </div> */}
+                                      <div className="text-[11px] text-slate-700 break-all">
+                                        <HighlightText
+                                          text={String(c.text ?? '').slice(0, 160)}
+                                          terms={c.matchedTerms}
+                                        />
                                       </div>
+
+                                      {c.text && String(c.text).length > 160 && (
+                                        <details className="mt-1">
+                                          <summary className="text-[11px] text-blue-600 cursor-pointer select-none">
+                                            查看完整片段
+                                          </summary>
+                                          <div className="mt-1 text-[11px] text-slate-700 whitespace-pre-wrap break-all bg-white border border-slate-200 rounded p-2 max-h-60 overflow-y-auto">
+                                            <HighlightText
+                                              text={String(c.text)}
+                                              terms={c.matchedTerms}
+                                            />
+                                          </div>
+                                        </details>
+                                      )}
                                     </div>
                                   ))}
                               </div>
@@ -551,6 +679,10 @@ export default function Chat() {
                                 </pre>
                               </details>
                             )}
+
+                          {isRunning && (
+                            <span className="inline-block w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mr-1 align-middle" />
+                          )}
                         </div>
                       );
                     }
@@ -583,58 +715,56 @@ export default function Chat() {
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (!file) return;
+
               if (file.size > 2 * 1024 * 1024) {
-                alert("文件不能超过2MB，请压缩后重试");
-                e.target.value = "";
+                setErrorMsg('文件不能超过 2MB，请压缩后重试');
+                e.target.value = '';
                 return;
               }
+
               const formData = new FormData();
-              formData.append("file", file);
+              formData.append('file', file);
 
               setKbLoading(true);
+              setErrorMsg('');
               try {
-                const data = await new Promise<{ chunksCount: number }>(
-                  (resolve, reject) => {
-                    const xhr = new XMLHttpRequest();
-                    xhr.open("POST", "/api/upload");
+                const data = await new Promise<{ chunksCount: number }>((resolve, reject) => {
+                  const xhr = new XMLHttpRequest();
+                  xhr.open('POST', '/api/upload');
 
-                    xhr.onload = () => {
-                      if (xhr.status >= 200 && xhr.status < 300) {
-                        try {
-                          resolve(JSON.parse(xhr.responseText));
-                        } catch {
-                          reject(new Error("解析响应失败: " + xhr.responseText));
-                        }
-                      } else {
-                        reject(
-                          new Error(`请求失败 (HTTP ${xhr.status}): ` + xhr.responseText)
-                        );
+                  xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                      try {
+                        resolve(JSON.parse(xhr.responseText));
+                      } catch {
+                        reject(new Error('解析响应失败: ' + xhr.responseText));
                       }
-                    };
+                    } else {
+                      reject(new Error(`请求失败 (HTTP ${xhr.status}): ` + xhr.responseText));
+                    }
+                  };
 
-                    xhr.onerror = () => reject(new Error("网络错误"));
-                    xhr.send(formData);
-                  }
-                );
+                  xhr.onerror = () => reject(new Error('网络错误'));
+                  xhr.send(formData);
+                });
 
                 await refreshDocs();
-                alert(`上传成功！切分为：${data.chunksCount} 个知识片段。`);
+                setKbName(file.name);
+                setChunkCount(data.chunksCount);
               } catch (error: any) {
-                console.error("🚨 上传失败：", error.message);
-                alert("上传失败，请按 F12 查看控制台或看终端报错");
+                setErrorMsg('上传失败：' + error.message);
               } finally {
                 setKbLoading(false);
-                e.target.value = "";
+                e.target.value = '';
               }
             }}
           />
           <label
             htmlFor="file-upload"
-            className={`flex items-center justify-center px-4 py-2 bg-gray-200 rounded-lg text-sm text-gray-700 shadow-sm transition-colors ${
-              kbLoading
-                ? 'opacity-50 pointer-events-none'
-                : 'cursor-pointer hover:bg-gray-300'
-            }`}
+            className={`flex items-center justify-center px-4 py-2 bg-gray-200 rounded-lg text-sm text-gray-700 shadow-sm transition-colors ${kbLoading
+              ? 'opacity-50 pointer-events-none'
+              : 'cursor-pointer hover:bg-gray-300'
+              }`}
           >
             {kbLoading ? '解析中…' : '📎 点击上传知识库 (.txt/.md/.pdf)'}
           </label>
@@ -642,7 +772,7 @@ export default function Chat() {
 
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
-            className="flex-1 p-3 border border-gray-300 rounded-lg shadow-sm text-black focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="flex-1 min-w-0 p-3 border border-gray-300 rounded-lg shadow-sm text-black focus:outline-none focus:ring-2 focus:ring-blue-500"
             value={input}
             placeholder="问我任何前端问题，例如：用 TypeScript 写一个防抖函数..."
             onChange={(e) => setInput(e.target.value)}
@@ -652,7 +782,7 @@ export default function Chat() {
             <button
               type="button"
               onClick={stop}
-              className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-lg transition-colors"
+              className="shrink bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-lg transition-colors"
             >
               停止生成
             </button>
@@ -660,7 +790,7 @@ export default function Chat() {
             <button
               type="submit"
               disabled={!input.trim()}
-              className="bg-black hover:bg-gray-800 text-white px-6 py-2 rounded-lg transition-colors disabled:opacity-50"
+              className="shrink bg-black hover:bg-gray-800 text-white px-6 py-2 rounded-lg transition-colors disabled:opacity-50"
             >
               发送
             </button>
