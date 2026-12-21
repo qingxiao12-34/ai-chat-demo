@@ -24,6 +24,45 @@ import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
+function CodeBlock({ language, code }: { language: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // 忽略
+    }
+  };
+  return (
+    <div className="not-prose relative my-4 rounded-lg overflow-hidden">
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="absolute right-2 top-2 z-20 text-[11px] px-2 py-1 rounded bg-slate-600 text-white hover:bg-slate-500 border border-slate-500 shadow"
+      >
+        {copied ? '已复制' : '复制代码'}
+      </button>
+
+      <SyntaxHighlighter
+        PreTag="div"
+        language={language}
+        style={vscDarkPlus}
+        customStyle={{
+          margin: 0,
+          fontSize: '14px',
+          paddingTop: '40px',
+          paddingRight: '16px',
+        }}
+      >
+        {code.replace(/\n$/, '')}
+      </SyntaxHighlighter>
+    </div>
+  );
+}
+
 const HighlightText = ({ text, terms }: { text: string; terms?: string[] }) => {
   const list = (terms || []).filter(Boolean);
   if (!text) return null;
@@ -62,6 +101,10 @@ export default function Chat() {
   const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const requestStartRef = useRef<number>(0);
+  const timingMapRef = useRef<Record<string, number>>({});
+  const [timingTick, setTimingTick] = useState(0);
+  const prevStatusRef = useRef<string>('');
   const shouldAutoScrollRef = useRef(true);
   const [copiedId, setCopiedId] = useState<string>('');
 
@@ -115,15 +158,24 @@ export default function Chat() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isLoading = status === 'streaming' || status === 'submitted';
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  // useEffect(() => {
+  //   messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  // }, [messages]);
 
+  // const handleSubmit = (e: React.FormEvent) => {
+  //   e.preventDefault();
+  //   if (!input.trim() || isLoading) return;
+  //   setErrorMsg('');
+  //   shouldAutoScrollRef.current = true;
+  //   sendMessage({ text: input });
+  //   setInput('');
+  // };
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
     setErrorMsg('');
     shouldAutoScrollRef.current = true;
+    requestStartRef.current = performance.now();
     sendMessage({ text: input });
     setInput('');
   };
@@ -292,10 +344,58 @@ export default function Chat() {
       return next;
     });
   };
+
+  const handleRegenerate = () => {
+    if (isLoading) return;
+
+    // 找最后一条 user 消息
+    let lastUserIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    if (lastUserIndex === -1) return;
+
+    const lastUserText = getMessageText(messages[lastUserIndex]).trim();
+    if (!lastUserText) return;
+
+    shouldAutoScrollRef.current = true;
+    setErrorMsg('');
+    requestStartRef.current = performance.now();
+
+    // 先截断到最后一条 user 之前，再重新发送，避免出现两条一样的 user 消息
+    setMessages(messages.slice(0, lastUserIndex));
+
+    // 用 setTimeout 等 React 把 setMessages 提交给 useChat 后再发送
+    setTimeout(() => {
+      sendMessage({ text: lastUserText });
+    }, 0);
+  };
+  // useEffect(() => {
+  //   if (!shouldAutoScrollRef.current) return;
+  //   messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  // }, [messages]);
+
   useEffect(() => {
-    if (!shouldAutoScrollRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const prev = prevStatusRef.current;
+    const curr = status;
+
+    if ((prev === 'streaming' || prev === 'submitted') && curr === 'ready') {
+      const duration = performance.now() - requestStartRef.current;
+
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'assistant') {
+          timingMapRef.current[messages[i].id] = duration;
+          setTimingTick(t => t + 1);
+          break;
+        }
+      }
+    }
+
+    prevStatusRef.current = curr;
+  }, [status, messages]);
 
   return (
     <div className="flex flex-col w-full max-w-4xl mx-auto h-[100dvh] bg-gray-50 border-x border-gray-200">
@@ -436,9 +536,14 @@ export default function Chat() {
                   key={q}
                   type="button"
                   onClick={() => {
+                    // if (isLoading) return;
+                    // shouldAutoScrollRef.current = true;
+                    // setErrorMsg('');
+                    // sendMessage({ text: q });
                     if (isLoading) return;
                     shouldAutoScrollRef.current = true;
                     setErrorMsg('');
+                    requestStartRef.current = performance.now();
                     sendMessage({ text: q });
                   }}
                   disabled={isLoading}
@@ -451,9 +556,9 @@ export default function Chat() {
           </div>
         )}
 
-        {messages.map(m => {
+        {messages.map((m, msgIndex) => {
           const isUser = m.role === 'user';
-
+          const isLastAssistant = !isUser && msgIndex === messages.length - 1;
           return (
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
@@ -488,6 +593,15 @@ export default function Chat() {
                       {copiedId === m.id ? '已复制' : '复制'}
                     </button>
                   )}
+                  {isLastAssistant && !isLoading && (
+                    <button
+                      type="button"
+                      onClick={handleRegenerate}
+                      className="text-[11px] text-slate-400 hover:text-slate-600"
+                    >
+                      重新生成
+                    </button>
+                  )}
                 </div>
 
                 {isUser && (
@@ -509,17 +623,10 @@ export default function Chat() {
                                 const { children, className, node, ref, ...rest } = props;
                                 const match = /language-(\w+)/.exec(className || '');
                                 return match ? (
-                                  <div className="rounded-lg overflow-hidden my-4">
-                                    <SyntaxHighlighter
-                                      {...rest}
-                                      PreTag="div"
-                                      language={match[1]}
-                                      style={vscDarkPlus}
-                                      customStyle={{ margin: 0, fontSize: '14px' }}
-                                    >
-                                      {String(children).replace(/\n$/, '')}
-                                    </SyntaxHighlighter>
-                                  </div>
+                                  <CodeBlock
+                                    language={match[1]}
+                                    code={String(children)}
+                                  />
                                 ) : (
                                   <code
                                     {...rest}
@@ -690,11 +797,40 @@ export default function Chat() {
                     return null;
                   })}
 
-                {!isUser && (
+                {/* {!isUser && (
                   <div className="text-xs text-gray-400 mt-3 border-t border-gray-100 pt-2">
                     {docs.length > 0
                       ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
                       : '回答基于通用知识生成（尚未上传知识库）'}
+                  </div>
+                )} */}
+                {!isUser && (
+                  <div className="text-xs text-gray-400 mt-3 border-t border-gray-100 pt-2 space-y-1">
+                    {(() => {
+                      const toolCount = (m.parts || []).filter(
+                        (part: any) =>
+                          part.type === 'dynamic-tool' ||
+                          (typeof part.type === 'string' && part.type.startsWith('tool-')) ||
+                          part.type === 'tool-invocation'
+                      ).length;
+
+                      const duration = timingMapRef.current[m.id];
+
+                      if (!duration && toolCount === 0) return null;
+
+                      return (
+                        <div className="text-[11px] text-slate-400 flex items-center gap-2" data-tick={timingTick}>
+                          {duration && <span>耗时 {(duration / 1000).toFixed(2)}s</span>}
+                          {toolCount > 0 && <span>调用 {toolCount} 个工具</span>}
+                        </div>
+                      );
+                    })()}
+
+                    <div>
+                      {docs.length > 0
+                        ? `回答基于知识库（${docs.length} 个文档 / ${totalChunks} 个片段）检索生成`
+                        : '回答基于通用知识生成（尚未上传知识库）'}
+                    </div>
                   </div>
                 )}
               </div>
