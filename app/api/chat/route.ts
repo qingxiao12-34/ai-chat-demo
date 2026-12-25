@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { localSimilarity, hybridScore } from '../../../lib/localSearch';
 import { getAllChunks, listDocSummaries } from '@/lib/store';
 import { searchChunks } from '@/lib/ragSearch';
+import { ok } from 'assert';
 
 
 const deepseek = createOpenAI({
@@ -23,165 +24,80 @@ const getCurrentTime = tool({
   description: '获取当前日期、时间和星期。当用户询问现在几点、今天几号、今天星期几、当前时间等时间相关问题时调用此工具。',
   inputSchema: z.object({}), // 无参数
   execute: async () => {
-    const now = new Date();  // 得到的当前时间对象。
-    const local = now.toLocaleString('zh-CN', {
-      timeZone: "Asia/Shanghai",  // 强制按北京时间（东八区）计算。
-      hour12: false  // 使用 24 小时制，避免出现“下午 2 点”这种歧义，直接输出 14:30:00
-    });
-    const weekday = now.toLocaleString('zh-CN', {
-      timeZone: "Asia/Shanghai",
-      // weekday: 'long'：输出完整的星期名称，中文环境下是：星期一、星期二……星期日
-      //  如果写 'short' 会是“周二”，'narrow' 是“二”。
-      weekday: 'long'
-    });
-    console.log('🔧 getCurrentTime 被调用');
-    return {
-      iso: now.toISOString(),
-      local,
-      weekday
+    const start = performance.now();
+    try {
+      const now = new Date();  // 得到的当前时间对象。
+      const local = now.toLocaleString('zh-CN', {
+        timeZone: "Asia/Shanghai",  // 强制按北京时间（东八区）计算。
+        hour12: false  // 使用 24 小时制，避免出现“下午 2 点”这种歧义，直接输出 14:30:00
+      });
+      const weekday = now.toLocaleString('zh-CN', {
+        timeZone: "Asia/Shanghai",
+        // weekday: 'long'：输出完整的星期名称，中文环境下是：星期一、星期二……星期日
+        //  如果写 'short' 会是“周二”，'narrow' 是“二”。
+        weekday: 'long'
+      });
+      console.log('🔧 getCurrentTime 被调用');
+      const result = {
+        ok: true,
+        iso: now.toISOString(),
+        local,
+        weekday
+      }
+      console.log(
+        `[tool] getCurrentTime ok latency=${(performance.now() - start).toFixed(1)}ms local=${local} weekday=${weekday}`
+      );
+      return result;
+    } catch (e: any) {
+      console.error('[tool] getCurrentTime error', e);
+      return {
+        ok: false,
+        reason: '获取当前时间失败'
+      }
     }
   }
-
 })
-
-// const searchKnowledgeBase = tool({
-//   // 工具描述 description
-//   description: '检索用户已上传的文档/知识库内容。当用户询问项目规范、项目代号、主框架、配置、PDF 内容等与已上传文件相关的问题时调用此工具。',
-//   inputSchema: z.object({
-//     // query 由模型生成，可以是原问题，也可以是提炼后的关键词
-//     query: z.string().describe('用于检索文档的关键词或用户原始问题')
-//   }),
-//   execute: async ({ query }) => {
-//     // const store = globalForStore.vectorStore;
-//     if (!query || !query.trim()) {
-//       return {
-//         found: false,
-//         reason: '检测关键词为空',
-//         chunks: [],
-//       }
-//     }
-//     // // if (!store || store.length === 0) {
-//     // if (!chunks || chunks.length === 0) {
-//     //   console.log('🔧 searchKnowledgeBase 被调用，但知识库为空')
-//     //   return {
-//     //     found: false,
-//     //     reason: '当前没有上传任何知识库文档',
-//     //     chunks: [],
-//     //   };
-//     // }
-//     const all = getAllChunks();
-//     if (all.length === 0) {
-//       console.log('🔧 searchKnowledgeBase 被调用，但知识库为空');
-//       return {
-//         found: false,
-//         reason: '当前没有上传任何知识库文档',
-//         chunks: [],
-//       }
-//     }
-//     try {
-//       const scored = all.map(item => {
-//         const h = hybridScore(query, item.text);
-//         return {
-//           text: item.text,
-//           source: item.fileName,
-//           index: item.index,
-//           score: h.score,
-//           similarity: h.similarity,
-//           keywordHitRatio: h.keywordHitRatio,
-//           matchedTerms: h.matchedTerms
-//         }
-//       })
-//         .sort((a, b) => b.score - a.score);
-//       const aboveThreshold = scored.filter(r => r.score >= MIN_SCORE)
-//       const top = aboveThreshold.slice(0, 3);
-//       console.log('🔧 searchKnowledgeBase query:', query);
-//       console.log(
-//         '✅ top scores:',
-//         scored.slice(0, 5).map(r => r.score.toFixed(2))
-//       );
-//       console.log('✅ 阈值过滤后命中数:', top.length);
-//       if (top.length === 0) {
-//         return {
-//           found: false,
-//           reason: `未检索到相关内容（最高分 ${scored[0]?.score?.toFixed(3) ?? 0} 低于阈值 ${MIN_SCORE}）`,
-//           threshold: MIN_SCORE,
-//           bestScore: scored[0]?.score ?? 0,
-//           chunks: [],
-//         }
-//       }
-//       return {
-//         found: true,
-//         threshold: MIN_SCORE,
-//         bestScore: top[0]?.score,
-//         chunks: top.map((r, i) => ({
-//           ref: i + 1, // 引用编号1，2，3
-//           source: r.source,
-//           index: r.index,
-//           score: Number(r.score.toFixed(3)),
-//           similarity: Number(r.similarity.toFixed(3)),
-//           keywordHitRatio: Number(r.keywordHitRatio.toFixed(2)),
-//           matchedTerms: r.matchedTerms,
-//           text: r.text.slice(0, 600)
-//         })),
-//       };
-//     } catch (e: any) {
-//       console.error('❌ searchKnowledgeBase 执行出错:', e);
-//       return {
-//         found: false,
-//         reason: '检索过程发生错误',
-//         chunks: []
-//       }
-//     }
-//     // try {
-//     //   const results = all.map(item => ({
-//     //     text: item.text,
-//     //     source: item.fileName,
-//     //     index: item.index,
-//     //     score: localSimilarity(query, item.text)
-//     //   }))
-//     //     .sort((a, b) => b.score - a.score);
-//     //   const top = results.slice(0, 3);
-//     //   console.log('🔧 searchKnowledgeBase 被调用，query:', query);
-//     //   console.log('✅ 检索命中得分:', top.map(r => r.score.toFixed(2)));
-//     //   return {
-//     //     found: true,
-//     //     bestScore: top[0]?.score ?? 0,
-//     //     chunks: top.map(r => ({
-//     //       source: r.source,
-//     //       index: r.index,
-//     //       score: Number(r.score.toFixed(3)),
-//     //       text: r.text.slice(0,600)
-//     //     })),
-//     //   };
-//     // } catch (e: any) {
-//     //   console.error('❌ searchKnowledgeBase 执行出错:', e);
-//     //   return {
-//     //     found: false,
-//     //     reason: '检索过程发生错误',
-//     //     chunks: []
-//     //   }
-//     // }
-//   }
-// })
 const searchKnowledgeBase = tool({
   description: '检索用户已上传的文档/知识库内容。当用户询问项目规范、项目代号、主框架、配置、PDF内容等与已上传文件相关的问题时调用此工具。',
   inputSchema: z.object({
     query: z.string().describe('用于检索文档的关键词或用户原始问题')
   }),
-  execute: async({query})=>{
-    const all = getAllChunks();
-    const chunks = all.map(c=>({
-      docId: c.docId,
-      fileName: c.fileName,
-      index: c.index,
-      text: c.text
-    }));
-    return searchChunks({
-      query,
-      chunks,
-      minScore: MIN_SCORE,
-      topK: 3
-    })
+  execute: async ({ query }) => {
+    const start = performance.now();
+    try {
+      const all = getAllChunks();
+      const chunks = all.map(c => ({
+        docId: c.docId,
+        fileName: c.fileName,
+        index: c.index,
+        text: c.text
+      }));
+      const result = searchChunks({
+        query,
+        chunks,
+        minScore: MIN_SCORE,
+        topK: 3
+      })
+      console.log(
+        `[tool] searchKnowledgeBase query=${JSON.stringify(
+          query
+        )} found=${result.found} topScore=${result.bestScore?.toFixed(
+          3
+        )} count=${result.chunks.length} latency=${(
+          performance.now() - start
+        ).toFixed(1)}ms`
+      );
+      return result
+    } catch (e: any) {
+      console.error('[tool] searchKnowledgeBase error', e);
+      return {
+        found: false,
+        threshold: MIN_SCORE,
+        bestScore: 0,
+        reason: '检索过程发生错误',
+        chunks: [],
+      };
+    }
   }
 })
 const getKnowledgeBaseStatus = tool({
@@ -192,31 +108,44 @@ const getKnowledgeBaseStatus = tool({
     // const store = globalForStore.vectorStore;
     // const {chunks, kbName,chunkCount} = getKbState();
     // const count = chunks?.length ?? 0;
-    const docs = listDocSummaries();
-    const totalChunks = getAllChunks().length;
-    if (docs.length === 0) {
-      console.log('🔧 getKnowledgeBaseStatus 被调用：知识库为空');
+    const start = performance.now();
+    try {
+      const docs = listDocSummaries();
+      const totalChunks = getAllChunks().length;
+      if (docs.length === 0) {
+        console.log('🔧 getKnowledgeBaseStatus 被调用：知识库为空');
+        return {
+          uploaded: false,
+          // kbName: null,
+          docCount: 0,
+          chunkCount: 0,
+          docs: []
+        };
+      }
+      const result = {
+        uploaded: true,
+        // kbName: kbName || '未知文档',
+        // chunkCount: chunkCount ?? count,
+        docCount: docs.length,
+        chunkCount: totalChunks,
+        docs: docs.map(d => ({
+          fileName: d.fileName,
+          chunkCount: d.chunkCount
+        }))
+      }
+      console.log('🔧 getKnowledgeBaseStatus 被调用:', result);
+      return result;
+    } catch (e: any) {
+      console.error('[tool] getKnowledgeBaseStatus error', e);
       return {
         uploaded: false,
-        // kbName: null,
         docCount: 0,
         chunkCount: 0,
-        docs: []
+        docs: [],
+        reason: '获取知识库状态失败',
       };
     }
-    const result = {
-      uploaded: true,
-      // kbName: kbName || '未知文档',
-      // chunkCount: chunkCount ?? count,
-      docCount: docs.length,
-      chunkCount: totalChunks,
-      docs: docs.map(d => ({
-        fileName: d.fileName,
-        chunkCount: d.chunkCount
-      }))
-    }
-    console.log('🔧 getKnowledgeBaseStatus 被调用:', result);
-    return result;
+
   }
 })
 export async function POST(req: Request) {
