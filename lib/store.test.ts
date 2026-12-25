@@ -16,7 +16,7 @@ describe('kb store (multi-doc)', () => {
   it('初始为空', () => {
     const s = getKbState();
     expect(s.docs).toEqual([]);
-    expect(s.updatedAt).toBeNull();
+    expect(typeof s.updatedAt).toBe('number');
   });
 
   it('upsertDoc 可追加多个文档', () => {

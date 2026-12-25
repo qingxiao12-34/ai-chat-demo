@@ -6,20 +6,11 @@ type DocSummary = {
   chunkCount: number;
   createdAt: number;
 }
-type ChatSession = {
-  id: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  messages: any[];
-}
+
 type PreviewDoc = {
   fileName: string;
   chunks: { id: string; index: number; text: string }[];
 };
-const STORAGE_KEY = 'ai_chat_sessions_v1';
-const MAX_SESSIONS = 20;
-
 
 import { useChat } from '@ai-sdk/react';
 import { useState, useRef, useEffect } from 'react';
@@ -27,6 +18,20 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import {
+  ChatSession,
+  STORAGE_KEY,
+  MAX_SESSIONS,
+  getMessageText,
+  getSessionTitle,
+  initializeSessionStore,
+  saveSessionStore,
+  addSession,
+  switchSession,
+  deleteSession,
+  clearSessionMessages,
+  updateActiveSessionMessages
+} from '@/lib/chatSessions'
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -126,6 +131,10 @@ export default function Chat() {
     }
   };
 
+  const getStorage = () => {
+    if (typeof window === 'undefined') return undefined;
+    return window.localStorage
+  }
   useEffect(() => {
     refreshDocs();
   }, []);
@@ -190,53 +199,6 @@ export default function Chat() {
     submitInput();
   };
 
-  const getMessageText = (message: any) =>
-    message.parts
-      ?.filter((part: any) => part.type === 'text')
-      .map((part: any) => part.text)
-      .join('') || '';
-
-  const loadSessionStore = (): { sessions: ChatSession[]; activeId: string | null } => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { sessions: [], activeId: null };
-      const parsed = JSON.parse(raw);
-      if (!parsed || !Array.isArray(parsed.sessions)) {
-        return { sessions: [], activeId: null };
-      }
-      return {
-        sessions: parsed.sessions,
-        activeId: parsed.activeId ?? null,
-      };
-    } catch (e) {
-      console.error('读取会话历史失败', e);
-      return { sessions: [], activeId: null };
-    }
-  };
-
-  const saveSessionStore = (nextSessions: ChatSession[], nextActiveId: string | null) => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          sessions: nextSessions.slice(0, MAX_SESSIONS),
-          activeId: nextActiveId,
-        })
-      );
-    } catch (e) {
-      console.error('保存会话历史失败', e);
-    }
-  };
-
-  const createSessionId = () => `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-  const getSessionTitle = (messages: any[], fallback = '新会话') => {
-    const firstUser = messages.find((m: any) => m.role === 'user');
-    const text = getMessageText(firstUser || {}).trim();
-    if (!text) return fallback;
-    return text.slice(0, 18) + (text.length > 18 ? '…' : '');
-  };
-
   const handlePreviewDoc = async (docId: string) => {
     setPreviewLoading(true);
     setErrorMsg('');
@@ -257,125 +219,122 @@ export default function Chat() {
       setPreviewLoading(false);
     }
   };
+  // useEffect(() => {
+  //   const { sessions: loaded, activeId } = loadSessionStore();
+
+  //   if (loaded.length === 0) {
+  //     const id = createSessionId();
+  //     const initial: ChatSession = {
+  //       id,
+  //       title: '新会话',
+  //       createdAt: Date.now(),
+  //       updatedAt: Date.now(),
+  //       messages: [],
+  //     };
+  //     setSessions([initial]);
+  //     setActiveSessionId(id);
+  //     saveSessionStore([initial], id);
+  //     return;
+  //   }
+
+  //   const targetId =
+  //     activeId && loaded.some(s => s.id === activeId)
+  //       ? activeId
+  //       : loaded[0].id;
+
+  //   setSessions(loaded);
+  //   setActiveSessionId(targetId);
+
+  //   const active = loaded.find(s => s.id === targetId);
+  //   if (active?.messages?.length) {
+  //     setMessages(active.messages);
+  //   }
+  //   // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, []);
   useEffect(() => {
-    const { sessions: loaded, activeId } = loadSessionStore();
-
-    if (loaded.length === 0) {
-      const id = createSessionId();
-      const initial: ChatSession = {
-        id,
-        title: '新会话',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        messages: [],
-      };
-      setSessions([initial]);
-      setActiveSessionId(id);
-      saveSessionStore([initial], id);
-      return;
+    const { sessions: loaded, activeId, messages: activeMessages } = initializeSessionStore(getStorage())
+    setSessions(loaded)
+    setActiveSessionId(activeId)
+    if (activeMessages.length > 0) {
+      setMessages(activeMessages)
     }
+  })
+  // useEffect(() => {
+  //   if (!activeSessionId) return;
 
-    const targetId =
-      activeId && loaded.some(s => s.id === activeId)
-        ? activeId
-        : loaded[0].id;
-
-    setSessions(loaded);
-    setActiveSessionId(targetId);
-
-    const active = loaded.find(s => s.id === targetId);
-    if (active?.messages?.length) {
-      setMessages(active.messages);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  //   setSessions(prev => {
+  //     const next = prev.map(s => {
+  //       if (s.id !== activeSessionId) return s;
+  //       return {
+  //         ...s,
+  //         title: getSessionTitle(messages, s.title || '新会话'),
+  //         updatedAt: Date.now(),
+  //         messages,
+  //       };
+  //     });
+  //     saveSessionStore(next, activeSessionId);
+  //     return next;
+  //   });
+  // }, [messages, activeSessionId]);
   useEffect(() => {
     if (!activeSessionId) return;
 
     setSessions(prev => {
-      const next = prev.map(s => {
-        if (s.id !== activeSessionId) return s;
-        return {
-          ...s,
-          title: getSessionTitle(messages, s.title || '新会话'),
-          updatedAt: Date.now(),
-          messages,
-        };
-      });
-      saveSessionStore(next, activeSessionId);
+      const next = updateActiveSessionMessages(prev, activeSessionId, messages);
+      saveSessionStore(getStorage(), next, activeSessionId);
       return next;
     });
   }, [messages, activeSessionId]);
-  const handleNewSession = () => {
-    const id = createSessionId();
-    const newSession: ChatSession = {
-      id,
-      title: '新会话',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      messages: [],
-    };
+  // const handleNewSession = () => {
+  //   const id = createSessionId();
+  //   const newSession: ChatSession = {
+  //     id,
+  //     title: '新会话',
+  //     createdAt: Date.now(),
+  //     updatedAt: Date.now(),
+  //     messages: [],
+  //   };
 
-    const nextSessions = [newSession, ...sessions].slice(0, MAX_SESSIONS);
+  //   const nextSessions = [newSession, ...sessions].slice(0, MAX_SESSIONS);
+  //   setSessions(nextSessions);
+  //   setActiveSessionId(id);
+  //   setMessages([]);
+  //   setInput('');
+  //   saveSessionStore(nextSessions, id);
+  // };
+  const handleNewSession = () => {
+    const { sessions: nextSessions, activeId } = addSession(sessions)
     setSessions(nextSessions);
-    setActiveSessionId(id);
+    setActiveSessionId(activeId);
     setMessages([]);
     setInput('');
-    saveSessionStore(nextSessions, id);
-  };
-  const handleSwitchSession = (id: string) => {
-    if (id === activeSessionId) return;
-    const target = sessions.find(s => s.id === id);
-    if (!target) return;
+    saveSessionStore(getStorage(), nextSessions, activeId)
+  }
 
-    setActiveSessionId(id);
-    setMessages(target.messages || []);
+  const handleSwitchSession = (id: string) => {
+    const result = switchSession(sessions, activeSessionId, id);
+    if (!result.changed) return;
+
+    setActiveSessionId(result.activeId);
+    setMessages(result.messages);
     setInput('');
-    saveSessionStore(sessions, id);
+    saveSessionStore(getStorage(), sessions, result.activeId);
   };
   const handleDeleteSession = (id: string) => {
     if (!confirm('确认删除这个会话？')) return;
 
-    const remaining = sessions.filter(s => s.id !== id);
-
-    if (remaining.length === 0) {
-      const newId = createSessionId();
-      const fresh: ChatSession = {
-        id: newId,
-        title: '新会话',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        messages: [],
-      };
-      setSessions([fresh]);
-      setActiveSessionId(newId);
-      setMessages([]);
-      saveSessionStore([fresh], newId);
-      return;
-    }
-
-    const nextActive =
-      id === activeSessionId ? remaining[0].id : activeSessionId;
-
-    setSessions(remaining);
-    setActiveSessionId(nextActive);
-    saveSessionStore(remaining, nextActive);
-
-    const target = remaining.find(s => s.id === nextActive);
-    setMessages(target?.messages || []);
+    const result = deleteSession(sessions, activeSessionId, id);
+    setSessions(result.sessions);
+    setActiveSessionId(result.activeId);
+    setMessages(result.messages);
+    saveSessionStore(getStorage(), result.sessions, result.activeId);
   };
-  const handleClearCurrent = () => {
-    setMessages([]);
-    setSessions(prev => {
-      const next = prev.map(s =>
-        s.id === activeSessionId
-          ? { ...s, messages: [], title: '新会话', updatedAt: Date.now() }
-          : s
-      );
-      saveSessionStore(next, activeSessionId);
-      return next;
-    });
-  };
+ const handleClearCurrent = () => {
+  const next = clearSessionMessages(sessions, activeSessionId);
+  setMessages([]);
+  setSessions(next);
+  saveSessionStore(getStorage(), next, activeSessionId);
+};
 
   const handleRegenerate = () => {
     if (isLoading) return;
@@ -578,8 +537,8 @@ export default function Chat() {
               <div
                 key={s.id}
                 className={`flex items-center gap-1 shrink-0 text-xs px-2 py-1 rounded-lg border cursor-pointer ${s.id === activeSessionId
-                    ? 'bg-blue-50 border-blue-300 text-blue-700'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                  ? 'bg-blue-50 border-blue-300 text-blue-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 onClick={() => handleSwitchSession(s.id)}
               >
@@ -715,8 +674,8 @@ export default function Chat() {
             <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
               <div
                 className={`max-w-[90%] sm:max-w-[85%] p-4 rounded-xl ${isUser
-                    ? 'bg-blue-600 text-white rounded-br-none'
-                    : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
+                  ? 'bg-blue-600 text-white rounded-br-none'
+                  : 'bg-white border border-gray-200 text-black rounded-bl-none shadow-sm overflow-hidden'
                   }`}
               >
                 <div className="flex items-center justify-between mb-2">
@@ -829,10 +788,10 @@ export default function Chat() {
                         <div
                           key={index}
                           className={`my-2 text-xs rounded-lg border px-3 py-2 ${isError
-                              ? 'bg-red-50 border-red-200 text-red-600'
-                              : isRunning
-                                ? 'bg-blue-50 border-blue-200 text-blue-600'
-                                : 'bg-slate-50 border-slate-200 text-slate-600'
+                            ? 'bg-red-50 border-red-200 text-red-600'
+                            : isRunning
+                              ? 'bg-blue-50 border-blue-200 text-blue-600'
+                              : 'bg-slate-50 border-slate-200 text-slate-600'
                             }`}
                         >
                           <div className="font-medium flex items-center gap-2">
@@ -1002,8 +961,8 @@ export default function Chat() {
           <label
             htmlFor="file-upload"
             className={`flex items-center justify-center px-4 py-2 bg-gray-200 rounded-lg text-sm text-gray-700 shadow-sm transition-colors ${kbLoading
-                ? 'opacity-50 pointer-events-none'
-                : 'cursor-pointer hover:bg-gray-300'
+              ? 'opacity-50 pointer-events-none'
+              : 'cursor-pointer hover:bg-gray-300'
               }`}
           >
             {kbLoading ? '解析中…' : '📎 点击上传知识库 (.txt/.md/.pdf)'}
