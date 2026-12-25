@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { splitTextIntoChunks, hybridScore } from '../lib/localSearch';
+import { splitTextIntoChunks } from '../lib/localSearch';
+import { searchChunks } from '../lib/ragSearch';
 
 type QA = {
   id: string;
@@ -11,7 +12,13 @@ type QA = {
   expectedTool: string;
 };
 
-const MIN_SCORE = 0.12; // 与 chat/route.ts 保持一致
+const THRESHOLD_CANDIDATES = [0.08, 0.1, 0.12, 0.16];
+const DEFAULT_MIN_SCORE = 0.12;
+
+function containsAny(text: string, keywords: string[]): boolean {
+  const lower = text.toLowerCase();
+  return keywords.some(k => lower.includes(k.toLowerCase()));
+}
 
 async function main() {
   const root = process.cwd();
@@ -24,117 +31,135 @@ async function main() {
 
   const rawChunks = splitTextIntoChunks(text, 400, 50)
     .map(c => c.trim())
-    .filter(c => c.length > 10);
+    .filter(c => c.length >= 10);
 
   const chunks = rawChunks.map((c, idx) => ({
-    source: 'test.md',
+    fileName: 'test.md',
     index: idx,
     text: c,
   }));
 
   const lines: string[] = [];
-  lines.push(`# RAG 离线评测报告`);
+  lines.push('# RAG 离线评测报告');
   lines.push('');
   lines.push(`- 生成时间：${new Date().toISOString()}`);
-  lines.push(`- Fixture：eval/fixtures/test.md`);
+  lines.push('- Fixture：`eval/fixtures/test.md`');
   lines.push(`- 片段数：${chunks.length}`);
-  lines.push(`- 阈值 MIN_SCORE：${MIN_SCORE}`);
+  lines.push(`- 测试集：${qa.length} 条`);
   lines.push('');
 
-  let inDocTotal = 0;
-  let inDocTop1Hit = 0;
-  let inDocTop3Hit = 0;
-  let outDocTotal = 0;
-  let outDocBlocked = 0;
-  let totalLatency = 0;
-  let totalQueries = 0;
+  // 阈值对比
+  lines.push('## 阈值对比');
+  lines.push('');
+  lines.push('| MIN_SCORE | in-doc Top1 | in-doc Top3 | out-of-doc 拦截 | 平均耗时 |');
+  lines.push('|---|---|---|---|---|');
 
-  const detailRows: string[] = [];
-
-  for (const item of qa) {
-    if (item.type !== 'in-doc' && item.type !== 'out-of-doc') continue;
-
-    const start = performance.now();
-
-    const scored = chunks
-      .map(c => {
-        const h = hybridScore(item.question, c.text);
-        return {
-          ...c,
-          score: h.score,
-          matchedTerms: h.matchedTerms,
-        };
-      })
-      .sort((a, b) => b.score - a.score);
-
-    const above = scored.filter(r => r.score >= MIN_SCORE);
-    const top = above.slice(0, 3);
-    const found = top.length > 0;
-
-    const latency = performance.now() - start;
-    totalLatency += latency;
-    totalQueries++;
-
-    if (item.type === 'in-doc') {
-      inDocTotal++;
-
-      const top1Text = top[0]?.text ?? '';
-      const top3Text = top.map(t => t.text).join('\n');
-
-      const hit1 = item.expectedKeywords.some(k =>
-        top1Text.toLowerCase().includes(k.toLowerCase())
-      );
-      const hit3 = item.expectedKeywords.some(k =>
-        top3Text.toLowerCase().includes(k.toLowerCase())
-      );
-
-      if (hit1) inDocTop1Hit++;
-      if (hit3) inDocTop3Hit++;
-
-      detailRows.push(
-        `| ${item.id} | in-doc | ${found ? 'found' : 'not-found'} | Top1 ${hit1 ? '✅' : '❌'} / Top3 ${hit3 ? '✅' : '❌'} | ${top[0]?.score?.toFixed(3) ?? '-'} | ${latency.toFixed(1)}ms | ${item.question} |`
-      );
-    } else {
-      outDocTotal++;
-      const blocked = !found;
-      if (blocked) outDocBlocked++;
-
-      detailRows.push(
-        `| ${item.id} | out-of-doc | ${found ? 'found(异常)' : 'blocked ✅'} | - | ${scored[0]?.score?.toFixed(3) ?? '-'} | ${latency.toFixed(1)}ms | ${item.question} |`
-      );
-    }
+  for (const threshold of THRESHOLD_CANDIDATES) {
+    const stats = runOfflineEval(qa, chunks, threshold);
+    lines.push(
+      `| ${threshold} | ${(stats.top1Rate * 100).toFixed(1)}% (${stats.top1Hit}/${stats.inDocTotal}) | ${(stats.top3Rate * 100).toFixed(1)}% (${stats.top3Hit}/${stats.inDocTotal}) | ${(stats.blockRate * 100).toFixed(1)}% (${stats.blocked}/${stats.outDocTotal}) | ${stats.avgLatency.toFixed(2)}ms |`
+    );
   }
+  lines.push('');
 
-  const inDocTop1Rate =
-    inDocTotal > 0 ? (inDocTop1Hit / inDocTotal) * 100 : 0;
-  const inDocTop3Rate =
-    inDocTotal > 0 ? (inDocTop3Hit / inDocTotal) * 100 : 0;
-  const outDocBlockRate =
-    outDocTotal > 0 ? (outDocBlocked / outDocTotal) * 100 : 0;
-  const avgLatency = totalQueries > 0 ? totalLatency / totalQueries : 0;
+  // 当前阈值明细
+  const current = runOfflineEval(qa, chunks, DEFAULT_MIN_SCORE);
+  lines.push('## 当前阈值汇总');
+  lines.push('');
+  lines.push(`- 当前 MIN_SCORE：${DEFAULT_MIN_SCORE}`);
+  lines.push(`- in-doc Top1 命中率：${(current.top1Rate * 100).toFixed(1)}%（${current.top1Hit}/${current.inDocTotal}）`);
+  lines.push(`- in-doc Top3 命中率：${(current.top3Rate * 100).toFixed(1)}%（${current.top3Hit}/${current.inDocTotal}）`);
+  lines.push(`- out-of-doc 拦截率：${(current.blockRate * 100).toFixed(1)}%（${current.blocked}/${current.outDocTotal}）`);
+  lines.push(`- 平均检索耗时：${current.avgLatency.toFixed(2)} ms`);
+  lines.push('');
 
-  lines.push(`## 汇总指标`);
+  lines.push('## 明细');
   lines.push('');
-  lines.push(`- in-doc Top1 命中率：${inDocTop1Rate.toFixed(1)}%（${inDocTop1Hit}/${inDocTotal}）`);
-  lines.push(`- in-doc Top3 命中率：${inDocTop3Rate.toFixed(1)}%（${inDocTop3Hit}/${inDocTotal}）`);
-  lines.push(`- out-of-doc 拦截率：${outDocBlockRate.toFixed(1)}%（${outDocBlocked}/${outDocTotal}）`);
-  lines.push(`- 平均检索耗时：${avgLatency.toFixed(2)} ms`);
+  lines.push('| ID | 类型 | 检索结果 | 命中 | Top1 得分 | 耗时 | 问题 |');
+  lines.push('|---|---|---|---|---|---|---|');
+  lines.push(...current.detailRows);
   lines.push('');
-  lines.push(`## 明细`);
+  lines.push('> 说明：本报告只评测本地检索 + 阈值逻辑，不包含 DeepSeek 端到端生成质量。端到端手工抽测见文末。');
   lines.push('');
-  lines.push(`| ID | 类型 | 结果 | 关键词命中 | Top1 得分 | 耗时 | 问题 |`);
-  lines.push(`|---|---|---|---|---|---|---|`);
-  lines.push(...detailRows);
+  lines.push('## 端到端手工抽测');
   lines.push('');
-  lines.push(
-    `> 说明：本报告只评测本地检索与阈值逻辑，不包含 DeepSeek 端到端生成质量。端到端抽测见 README。`
-  );
+  lines.push('- 待手工补充：q1 / q2 / q11 / q16 / q22 的实际页面回答结果');
+  lines.push('');
 
   const report = lines.join('\n');
   await fs.writeFile(reportPath, report, 'utf-8');
 
   console.log(report);
   console.log(`\n📄 报告已写入：${reportPath}`);
+}
+
+function runOfflineEval(
+  qa: QA[],
+  chunks: { fileName: string; index: number; text: string }[],
+  minScore: number
+) {
+  let inDocTotal = 0;
+  let top1Hit = 0;
+  let top3Hit = 0;
+  let outDocTotal = 0;
+  let blocked = 0;
+  let totalLatency = 0;
+  let totalQueries = 0;
+  const detailRows: string[] = [];
+
+  for (const item of qa) {
+    if (item.type !== 'in-doc' && item.type !== 'out-of-doc') continue;
+
+    const start = performance.now();
+    const result = searchChunks({
+      query: item.question,
+      chunks,
+      minScore,
+      topK: 3,
+    });
+    const latency = performance.now() - start;
+
+    totalLatency += latency;
+    totalQueries++;
+
+    if (item.type === 'in-doc') {
+      inDocTotal++;
+
+      const top1Text = result.chunks[0]?.text ?? '';
+      const top3Text = result.chunks.map(c => c.text).join('\n');
+
+      const hit1 = result.found && containsAny(top1Text, item.expectedKeywords);
+      const hit3 = result.found && containsAny(top3Text, item.expectedKeywords);
+
+      if (hit1) top1Hit++;
+      if (hit3) top3Hit++;
+
+      detailRows.push(
+        `| ${item.id} | in-doc | ${result.found ? 'found' : 'not-found'} | Top1 ${hit1 ? '✅' : '❌'} / Top3 ${hit3 ? '✅' : '❌'} | ${result.bestScore?.toFixed(3) ?? '-'} | ${latency.toFixed(1)}ms | ${item.question} |`
+      );
+    } else {
+      outDocTotal++;
+      const isBlocked = !result.found;
+      if (isBlocked) blocked++;
+
+      detailRows.push(
+        `| ${item.id} | out-of-doc | ${result.found ? 'found(异常)' : 'blocked ✅'} | - | ${result.bestScore?.toFixed(3) ?? '-'} | ${latency.toFixed(1)}ms | ${item.question} |`
+      );
+    }
+  }
+
+  return {
+    inDocTotal,
+    top1Hit,
+    top3Hit,
+    outDocTotal,
+    blocked,
+    top1Rate: inDocTotal > 0 ? top1Hit / inDocTotal : 0,
+    top3Rate: inDocTotal > 0 ? top3Hit / inDocTotal : 0,
+    blockRate: outDocTotal > 0 ? blocked / outDocTotal : 0,
+    avgLatency: totalQueries > 0 ? totalLatency / totalQueries : 0,
+    detailRows,
+  };
 }
 
 main().catch(err => {

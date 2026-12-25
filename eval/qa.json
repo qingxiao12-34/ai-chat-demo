@@ -18,7 +18,7 @@
   {
     "id": "q3",
     "type": "in-doc",
-    "question": "项目什么时候上线？",
+    "question": "项目最终上线日期是哪天？",
     "expectedKeywords": ["2027", "1 月 31", "2027年1月31日"],
     "expectedFound": true,
     "expectedTool": "searchKnowledgeBase"
@@ -42,13 +42,45 @@
   {
     "id": "q6",
     "type": "in-doc",
+    "question": "小型项目应该怎么管理状态？",
+    "expectedKeywords": ["useState", "useContext"],
+    "expectedFound": true,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q7",
+    "type": "in-doc",
     "question": "所有代码必须用什么语言编写？",
     "expectedKeywords": ["TypeScript"],
     "expectedFound": true,
     "expectedTool": "searchKnowledgeBase"
   },
   {
-    "id": "q7",
+    "id": "q8",
+    "type": "in-doc",
+    "question": "列表渲染有什么要求？",
+    "expectedKeywords": ["key"],
+    "expectedFound": true,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q9",
+    "type": "in-doc",
+    "question": "复杂计算应该怎么处理？",
+    "expectedKeywords": ["useMemo"],
+    "expectedFound": true,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q10",
+    "type": "in-doc",
+    "question": "文档中禁止使用什么语言？",
+    "expectedKeywords": ["JavaScript"],
+    "expectedFound": true,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q11",
     "type": "out-of-doc",
     "question": "文档里有没有提到 Kubernetes 部署？",
     "expectedKeywords": ["未提及"],
@@ -56,7 +88,7 @@
     "expectedTool": "searchKnowledgeBase"
   },
   {
-    "id": "q8",
+    "id": "q12",
     "type": "out-of-doc",
     "question": "文档里有没有提到数据库选型？",
     "expectedKeywords": ["未提及"],
@@ -64,7 +96,7 @@
     "expectedTool": "searchKnowledgeBase"
   },
   {
-    "id": "q9",
+    "id": "q13",
     "type": "out-of-doc",
     "question": "文档里有没有提到测试框架 Jest？",
     "expectedKeywords": ["未提及"],
@@ -72,7 +104,23 @@
     "expectedTool": "searchKnowledgeBase"
   },
   {
-    "id": "q10",
+    "id": "q14",
+    "type": "out-of-doc",
+    "question": "文档里有没有提到 Docker 容器化？",
+    "expectedKeywords": ["未提及"],
+    "expectedFound": false,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q15",
+    "type": "out-of-doc",
+    "question": "文档里有没有提到 Redis 缓存？",
+    "expectedKeywords": ["未提及"],
+    "expectedFound": false,
+    "expectedTool": "searchKnowledgeBase"
+  },
+  {
+    "id": "q16",
     "type": "time-tool",
     "question": "现在几点了？",
     "expectedKeywords": [],
@@ -80,7 +128,7 @@
     "expectedTool": "getCurrentTime"
   },
   {
-    "id": "q11",
+    "id": "q17",
     "type": "time-tool",
     "question": "今天星期几？",
     "expectedKeywords": [],
@@ -88,7 +136,15 @@
     "expectedTool": "getCurrentTime"
   },
   {
-    "id": "q12",
+    "id": "q18",
+    "type": "time-tool",
+    "question": "今天是几月几号？",
+    "expectedKeywords": [],
+    "expectedFound": null,
+    "expectedTool": "getCurrentTime"
+  },
+  {
+    "id": "q19",
     "type": "kb-status-tool",
     "question": "当前上传了什么文档？",
     "expectedKeywords": [],
@@ -96,7 +152,7 @@
     "expectedTool": "getKnowledgeBaseStatus"
   },
   {
-    "id": "q13",
+    "id": "q20",
     "type": "kb-status-tool",
     "question": "知识库有多少片段？",
     "expectedKeywords": [],
@@ -104,7 +160,15 @@
     "expectedTool": "getKnowledgeBaseStatus"
   },
   {
-    "id": "q14",
+    "id": "q21",
+    "type": "kb-status-tool",
+    "question": "知识库状态如何？",
+    "expectedKeywords": [],
+    "expectedFound": null,
+    "expectedTool": "getKnowledgeBaseStatus"
+  },
+  {
+    "id": "q22",
     "type": "general",
     "question": "用 TypeScript 写一个防抖函数",
     "expectedKeywords": [],
@@ -112,9 +176,25 @@
     "expectedTool": "none"
   },
   {
-    "id": "q15",
+    "id": "q23",
     "type": "general",
     "question": "React useMemo 和 useCallback 有什么区别？",
+    "expectedKeywords": [],
+    "expectedFound": null,
+    "expectedTool": "none"
+  },
+  {
+    "id": "q24",
+    "type": "general",
+    "question": "说说浏览器事件循环",
+    "expectedKeywords": [],
+    "expectedFound": null,
+    "expectedTool": "none"
+  },
+  {
+    "id": "q25",
+    "type": "general",
+    "question": "CSS 如何实现垂直居中？",
     "expectedKeywords": [],
     "expectedFound": null,
     "expectedTool": "none"
