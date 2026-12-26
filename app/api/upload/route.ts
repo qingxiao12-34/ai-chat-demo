@@ -12,6 +12,9 @@ export async function POST(req: Request) {
     if (!file) {
       return Response.json({ error: '没有找到文件' }, { status: 400 });
     }
+    if(file.size === 0) {
+      return Response.json({ error: '文件内容为空'}, { status: 400 })
+    }
 
     let text = '';
     if (file.name.toLowerCase().endsWith('.pdf')) {

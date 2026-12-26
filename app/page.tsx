@@ -11,6 +11,7 @@ type PreviewDoc = {
   fileName: string;
   chunks: { id: string; index: number; text: string }[];
 };
+const MAX_INPUT_LENGTH = 2000;
 
 import { useChat } from '@ai-sdk/react';
 import { useState, useRef, useEffect } from 'react';
@@ -188,6 +189,10 @@ export default function Chat() {
   // };
   const submitInput = () => {
     if (!input.trim() || isLoading) return;
+    if(input.length >= MAX_INPUT_LENGTH) {
+      setErrorMsg(`输入过长，最多${MAX_INPUT_LENGTH}个字符`);
+      return;
+    }
     setErrorMsg('');
     shouldAutoScrollRef.current = true;
     requestStartRef.current = performance.now();
